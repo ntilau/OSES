@@ -211,6 +211,35 @@ def test_wr90_dd_krylov_default_tolerance_is_paper_epsilon():
 
 @pytest.mark.tetgen
 @pytest.mark.slow
+def test_wr90_p2_dd_krylov_default_is_bounded_and_matches():
+    """Order-2 Robin-preconditioned GMRES converges quickly at the default tol.
+
+    Guards the default block-GS preconditioner: block-Jacobi stagnates on some
+    port excitations at order 2 and can exhaust the whole iteration budget.
+    """
+    from pathlib import Path
+
+    from fe.mesh.mesh3d import mesh3d_from_poly
+
+    repo = Path(__file__).resolve().parents[1]
+    mesh = mesh3d_from_poly(repo / "data" / "WR90.poly")
+    mesh.build_topology()
+
+    ref = assemble_em_e_fw(mesh, 1e10, 2)
+    dd = assemble_em_e_fw_dd(mesh, 1e10, 2, n_dd=2)
+
+    stats = dd.solver_stats
+    assert stats["method"] == "dd_krylov"
+    assert stats["preconditioner"] == "dd_gs"
+    assert stats["converged"]
+    assert not stats["used_direct"]
+    # Well under the default budget; a Jacobi regression costs thousands.
+    assert stats["iterations"] < 600
+    np.testing.assert_allclose(dd.S, ref.S, rtol=5e-3, atol=5e-3)
+
+
+@pytest.mark.tetgen
+@pytest.mark.slow
 def test_wr90_p2_dd_schur_matches_direct():
     """``n_dd > 1`` DD matches direct ``em_e_fw`` at order 2.
 

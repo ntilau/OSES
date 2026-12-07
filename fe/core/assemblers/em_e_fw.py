@@ -599,7 +599,7 @@ def assemble_em_e_fw(
     log=None,
     #: Domain decomposition: number of subdomains (``>1`` activates Schur-DD).
     n_dd: int = 1,
-    preconditioner: str = "dd_jacobi",
+    preconditioner: str = "dd_gs",
     #: Kerr nonlinearity: harmonic count, nonlinear material name, Kerr coeff,
     #: relaxation factor (``kerr != 0`` and a matching material activates NL).
     n_harm: int = 1,
@@ -629,7 +629,7 @@ def assemble_em_e_fw(
     When ``kerr != 0`` and a matching nonlinear material exists, the Kerr
     fixed-point loop takes precedence.  Otherwise ``n_dd > 1`` routes through
     domain decomposition: Robin-preconditioned GMRES by default
-    (``preconditioner="dd_jacobi"``; CLI ``+ddjc`` / ``+ddgs`` for block-Jacobi
+    (``preconditioner="dd_gs"``; CLI ``+ddjc`` / ``+ddgs`` for block-Jacobi
     / block-Gauss-Seidel), or direct Schur substructuring with
     ``preconditioner="gs"`` / ``"jacobi"`` / ``"direct"`` (CLI ``+gs`` /
     ``+jc``).  Otherwise the plain ``em_e_fw`` solve runs.

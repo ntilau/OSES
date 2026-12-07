@@ -523,6 +523,12 @@ def _schur_iterative(S: sp.csr_matrix, g: np.ndarray,
 #: Default stopping criterion for the preconditioned GMRES.
 _DD_KRYLOV_TOL = 1e-3
 
+#: Restart cycles for the default GMRES budget (30 inner iterations per cycle,
+#: i.e. at most 900 inner iterations per right-hand side).  Bounds a stagnating
+#: solve before the direct fallback; an explicit iterative ``solver`` overrides
+#: it.
+_DD_KRYLOV_MAX_CYCLES = 30
+
 
 def _assemble_robin_term(
     mesh,
@@ -589,14 +595,16 @@ def _solve_dd_krylov(
     small port block, then each subdomain's interiors plus the interface DOFs
     it owns.
 
+    * ``dd_gs``     -- block-Gauss-Seidel (default): a forward sweep that
+      updates the residual after each block with the exact off-diagonal
+      coupling.
     * ``dd_jacobi`` -- block-Jacobi ``M_JA = diag(A_port, A_1, ..., A_N)``:
       every block is solved independently.
-    * ``dd_gs``     -- block-Gauss-Seidel: a forward sweep that updates the
-      residual after each block with the exact off-diagonal coupling.
 
-    GMRES uses the default stopping criterion ``epsilon = 1e-3`` unless an
-    explicit iterative ``solver`` supplies a tolerance.  On failure the shared
-    solver policy falls back to a direct SuperLU solve of ``A``.
+    GMRES uses the default stopping criterion ``epsilon = 1e-3`` and a bounded
+    iteration budget unless an explicit iterative ``solver`` supplies its own
+    tolerance and limits.  On failure the shared solver policy falls back to a
+    direct SuperLU solve of ``A``.
     """
     dofreal = int(result.dofreal)
     wpn = int(result.wave_ports_num)
@@ -686,11 +694,18 @@ def _solve_dd_krylov(
     # ── GMRES with the DD preconditioner ──
     if solver is not None and solver.method != "direct":
         tol = float(solver.tol)
+        max_cycles = int(solver.maxiter) if int(solver.maxiter) > 0 else 0
+        restart = int(solver.restart) if int(solver.restart) > 0 else 0
     else:
         tol = _DD_KRYLOV_TOL
+        # ``maxiter`` is SciPy's restart-cycle count: cap the default budget so
+        # a stagnating block-Jacobi solve cannot spin for tens of thousands of
+        # inner iterations before the direct fallback.
+        max_cycles = _DD_KRYLOV_MAX_CYCLES
+        restart = 0
     opts = SolverOptions(
         method="gmres", tol=tol, preconditioner=preconditioner,
-        maxiter=0, restart=0, min_dof=0, direct_fallback=True,
+        maxiter=max_cycles, restart=restart, min_dof=0, direct_fallback=True,
     )
     solution, stats = solve_linear_system(
         A_op, B, levels=[], is_spd=False, opts=opts, preconditioner=M,
@@ -728,7 +743,7 @@ def assemble_em_e_fw_dd(
     e_inc: Optional[Sequence[float]] = None,
     k_inc: Optional[Sequence[float]] = None,
     n_dd: int = 1,
-    preconditioner: str = "dd_jacobi",
+    preconditioner: str = "dd_gs",
     solver: Optional[SolverOptions] = None,
 ) -> EMESystem:
     """Assemble and solve the 3D curl-curl system via domain decomposition.
@@ -747,12 +762,12 @@ def assemble_em_e_fw_dd(
     Parameters
     ----------
     preconditioner:
-        Selects the DD solve strategy.  The default ``"dd_jacobi"`` and
-        ``"dd_gs"`` use the Robin-TC preconditioned GMRES path: GMRES on the
-        exact reduced operator, preconditioned by block-Jacobi or
-        block-Gauss-Seidel sweeps over subdomain blocks regularised with the
-        Robin term ``-T_ii = +j*k0 <pi_t, pi_t>`` (``alpha = -j*k0``).  ``"gs"``
-        / ``"jacobi"`` (and any other value) use the direct Schur-complement
+        Selects the DD solve strategy.  The default ``"dd_gs"`` and
+        ``"dd_jacobi"`` use the Robin-TC preconditioned GMRES path: GMRES on
+        the exact reduced operator, preconditioned by block-Gauss-Seidel or
+        block-Jacobi sweeps over subdomain blocks regularised with the Robin
+        term ``-T_ii = +j*k0 <pi_t, pi_t>`` (``alpha = -j*k0``).  ``"gs"`` /
+        ``"jacobi"`` (and any other value) use the direct Schur-complement
         substructuring solve instead, with the named relaxation applied to the
         interface Schur system and a direct fallback.
     """

@@ -127,13 +127,14 @@ domain decomposition for the 3D curl-curl problem, with two solve modes
   fallback), and back-substitutes interiors.
   `solver_stats["method"] == "dd_schur"`.
 - **Robin-preconditioned GMRES** (default; `+ddjc` / `+ddgs`): solves the
-  *same* reduced operator with GMRES, preconditioned by block-Jacobi or
-  block-Gauss-Seidel sweeps (`M_JA = diag(A_port, A_1..A_N)`) over disjoint
-  blocks. Each subdomain block is its exact diagonal block augmented with the
-  first-order Robin transmission-condition term `-T_ii = +j*k0 <pi_t, pi_t>`
-  on the interface (`alpha = -j*k0`). The stopping criterion is
-  `epsilon = 1e-3`, unless an explicit iterative `solver` supplies a tighter
-  tolerance. `solver_stats` reports `method: "dd_krylov"`, `preconditioner`,
+  *same* reduced operator with GMRES, preconditioned by block-Gauss-Seidel
+  (default) or block-Jacobi sweeps (`M_JA = diag(A_port, A_1..A_N)`) over
+  disjoint blocks. Each subdomain block is its exact diagonal block augmented
+  with the first-order Robin transmission-condition term
+  `-T_ii = +j*k0 <pi_t, pi_t>` on the interface (`alpha = -j*k0`). The
+  stopping criterion is `epsilon = 1e-3` with a bounded iteration budget,
+  unless an explicit iterative `solver` supplies its own tolerance and limits.
+  `solver_stats` reports `method: "dd_krylov"`, `preconditioner`,
   `iterations`, `residual`, `converged`, `tol`, `n_dd`, `n_interface`,
   `n_interior`.
 

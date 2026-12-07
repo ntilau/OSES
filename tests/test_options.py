@@ -136,6 +136,7 @@ def test_domain_decomposition():
 
 def test_domain_decomposition_krylov_flags():
     """``+ddjc``/``+ddgs`` select the Robin-preconditioned-GMRES path."""
+    assert parse_argv(["WR90"]).dd_preconditioner == "dd_gs"
     assert parse_argv(["WR90", "+dd", "2", "+ddjc"]).dd_preconditioner == "dd_jacobi"
     assert parse_argv(["WR90", "+dd", "2", "+ddgs"]).dd_preconditioner == "dd_gs"
     # The existing Schur-relaxation flags are unchanged.

@@ -38,14 +38,16 @@ Implement two solve modes for `+dd N` on `em_e_fw`:
 - [x] WR90 order-1 tests: Krylov matches `em_e_fw` at tol 1e-8; block-GS needs
       no more iterations than block-Jacobi; default tolerance is 1e-3.
 - [x] `n_dd == 1` and the incident-wave branch unchanged.
+- [x] Block-Gauss-Seidel is the default Krylov preconditioner; block-Jacobi
+      (`+ddjc`) stagnates on some order-2 port excitations, so the default
+      iteration budget is capped at 30 restart cycles (~900 inner iterations
+      per right-hand side) before direct fallback.
+- [x] Order-2 Krylov regression test (default tol, bounded iterations).
 
 ## Remaining work / open issues
 
-- Order-2 Krylov is impractically slow with dense SuperLU factorization of the
-  large subdomain blocks; only order-1 Krylov is covered by tests. Order-2
-  coverage is via the direct Schur path.
-- Update the Schur-specific tests to pass `preconditioner="direct"` / `"gs"`
-  now that Robin is the default.
+- Block-Jacobi (`+ddjc`) remains slower and less robust than block-GS at order
+  2; it is kept as an option, with direct fallback when the budget is spent.
 - Run the full test suite and `ruff check fe tools tests mm po rfm setup.py`.
 
 ## Files

@@ -162,9 +162,9 @@ class Options:
     nl_mtrl_name: str = ""
     kerr: float = 0.0
     #: DD solve mode.  Default is the Robin-TC preconditioned GMRES
-    #: (block-Jacobi); ``+gs``/``+jc`` switch to the direct Schur path, while
-    #: ``+ddjc``/``+ddgs`` pick the Robin block-Jacobi / block-Gauss-Seidel.
-    dd_preconditioner: str = "dd_jacobi"
+    #: (block-Gauss-Seidel); ``+gs``/``+jc`` switch to the direct Schur path,
+    #: while ``+ddjc``/``+ddgs`` pick the Robin block-Jacobi / block-Gauss-Seidel.
+    dd_preconditioner: str = "dd_gs"
     #: ``em_dv_qs``: constant source density ``f`` in ``div u = f``.
     source: float = 0.0
     #: ``em_dv_qs``: boundary name -> uniform flux vector ``(ux, uy[, uz])``.
