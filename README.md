@@ -127,7 +127,7 @@ local `<name>.npz` cache, which is gitignored.
 | **Install** | `make setup` |
 | **Activate venv** | `source .venv/bin/activate` |
 | **Run tests** | `make test` (or `pytest tests/ -q` after activating) |
-| **CI-equivalent tests** | `pytest -q` |
+| **Full suite (quiet)** | `pytest -q` |
 | **Lint** | `ruff check fe tools tests mm po rfm setup.py` |
 | **Build native meshers** | `python tools/build_triangle.py && python tools/build_tetgen.py` |
 | **Run the CLI** | `python -m fe run WR90 +f 1e10 +poly +p 2` |
@@ -882,11 +882,9 @@ The four original `TestMOD*.m` scripts are represented by the `TestMODCir_*` /
 checks require an external circuit simulator, while the numeric and
 file-format checks run without one.
 
-##### Continuous integration
+##### Random S-parameter tests
 
-A GitHub Actions workflow (`.github/workflows/ci.yml`) runs the full pytest
-suite on every push and pull request to `main`.  It also runs
-`tests/test_rfm_random_passive.py`, which exercises random S-parameters through
+`tests/test_rfm_random_passive.py` exercises random S-parameters through
 fit → passify → RFM export.  The model order is increased iteratively until
 the RMS error between the initial SNP and the passified RFM model is at most
 0.5%; only the RMS error and the exported RFM file are validated, and no
@@ -992,7 +990,7 @@ Native library discovery can be overridden with `FE_TRIANGLE` (Triangle) and
 ```bash
 make test                                           # pytest tests/ -v
 source .venv/bin/activate                           # activate once, then:
-pytest -q                                           # CI equivalent
+pytest -q                                           # quiet full suite
 ```
 
 Markers:

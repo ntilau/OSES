@@ -20,13 +20,12 @@ source .venv/bin/activate
 
 Without activating, prefix every command with `.venv/bin/python -m`. This
 sandbox has no `python` on PATH, so outside the venv use `python3` or
-`.venv/bin/python`. The package imports as `fe` (not `fes`; the `from fes import`
-line in `configure` is stale).
+`.venv/bin/python`. The package imports as `fe` (not `fes`).
 
 | Task | Command |
 |------|---------|
 | Setup (venv + editable install) | `make setup`  (same as `./configure`) |
-| Run full test suite | `make test` (`pytest tests/ -v`) or `pytest -q` (CI equivalent) |
+| Run full test suite | `make test` (`pytest tests/ -v`) or `pytest -q` (quiet) |
 | Run a single test | `pytest tests/test_drivers.py::test_matlab_mode_dumps_system_matrices -v` |
 | Run one test file | `pytest tests/test_em_et_fw.py -q` |
 | Lint | `ruff check fe tools tests mm po rfm setup.py` |
@@ -40,9 +39,9 @@ line in `configure` is stale).
 | Eigenmodes | `python -m fe eigen WR90_TL +f 1e10 +poly` |
 | Build native meshers (Triangle / TetGen) | `python tools/build_triangle.py && python tools/build_tetgen.py` |
 
-`make setup` installs `ruff` (it is in the shipped `.venv`); CI also installs it
-explicitly. `ruff.toml` currently selects only correctness rules
-(`E9`, `F63`, `F7`, `F82`), so stylistic modernization is not gated.
+`make setup` installs `ruff` into the shipped `.venv`. `ruff.toml` currently
+selects only correctness rules (`E9`, `F63`, `F7`, `F82`), so stylistic
+modernization is not gated.
 
 CLI subcommands: `run`, `sweep`, `mesh`, `sparam`, `eigen`, `info`, `models`
 (legacy positional form is kept). Exit codes: `0` success, `1` usage error,
@@ -112,12 +111,13 @@ RT1×P1).
 V-cycle on the nested p-levels, with direct fallback. Coarse operators are
 leading principal submatrices (injection transfer); no mesh hierarchy is built.
 `SolverOptions.from_options(options)` maps `+direct`/`+gmres`/`+mg`/`+mg_*`
-flags onto the solver object. `+mg_min_dof` (default 5000) keeps small systems
-direct.
+and `+mxd` onto the solver object. `+mg_min_dof` (default 5000) keeps small
+systems direct. `+mxd` on a direct path factors in single precision and
+recovers double precision by iterative refinement (see below).
 
 **Domain decomposition** (`+dd N`): `em_e_fw` supports non-overlapping
-domain decomposition for the 3D curl-curl problem, with two solve modes
-(`fe/core/assemblers/em_e_fw_dd.py`):
+domain decomposition for the 3D curl-curl problem, with two solve modes and
+an optional mixed-precision modifier (`fe/core/assemblers/em_e_fw_dd.py`):
 
 - **Direct Schur substructuring** (`+gs` / `+jc`): `+dd N` partitions the
   tetrahedral mesh into *N* geometric slabs, splits the nonwave DOFs into
@@ -153,8 +153,10 @@ solve as plain `em_e_fw`. Port modal DOFs are never partitioned; PerfectE
 Dirichlet DOFs are excluded from the partition. `+gs`/`+jc` select the direct
 Schur path's interface relaxation (`dd_preconditioner`); `+ddjc`/`+ddgs`
 select the Krylov path. Both modes match `em_e_fw` to solver tolerance, and
-block-GS needs no more iterations than block-Jacobi on WR90 (the paper's
-qualitative result).
+block-GS needs no more iterations than block-Jacobi on WR90. Block-Jacobi
+(`+ddjc`) can stagnate on some order-2 port excitations; the default Krylov
+budget is 30 restart cycles per right-hand side, after which the solve falls
+back to the direct path.
 
 **Mesh and model resolution** (`fe/paths.py`): `FE_ROOT` overrides the repo
 root and `FE_DATA` the model directory. `model_path` accepts `.poly`, `.tet`
@@ -197,9 +199,8 @@ post-processing when `options.matlab` is set.
   `#Boundaries` carries the boundary label.
 - Do not add per-package license copies — ElectroSoft and the bundled `mm`,
   `po`, `rfm` packages are licensed under AGPL-3.0 (root `LICENSE`).
-- `docs/projects.md` and the epilogue printed by `configure` still mention
-  `fe.projects`, which no longer exists in the tree; treat those references as
-  stale.
+- `docs/projects.md` still describes a `fe.projects` package that no longer
+  exists in the tree; treat those references as stale.
 
 ## Testing
 
@@ -207,7 +208,7 @@ post-processing when `options.matlab` is set.
 `triangle`, `tetgen`, `regression`. Tests marked `triangle`/`tetgen` are
 skipped unless the matching shared library is available (see
 `tests/conftest.py`). Mesh caches (`*.npz`) and generated output are
-gitignored. The suite currently collects ~720 tests.
+gitignored. The suite currently collects ~730 tests.
 
 ## Python API
 

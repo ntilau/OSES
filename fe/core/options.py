@@ -165,9 +165,10 @@ class Options:
     #: (block-Gauss-Seidel); ``+gs``/``+jc`` switch to the direct Schur path,
     #: while ``+ddjc``/``+ddgs`` pick the Robin block-Jacobi / block-Gauss-Seidel.
     dd_preconditioner: str = "dd_gs"
-    #: Mixed-precision direct solver (``+mxd``): factor DD subdomain blocks in
-    #: single precision with SuperLU and recover double precision by iterative
-    #: refinement.  Faster and lower memory; accurate to the refinement tolerance.
+    #: Mixed-precision direct solver (``+mxd``): factor the monolithic direct
+    #: system or DD subdomain blocks in single precision with SuperLU and
+    #: recover double precision by iterative refinement.  Faster for large
+    #: factorisations; peak memory is not necessarily lower.
     mxd: bool = False
     #: ``em_dv_qs``: constant source density ``f`` in ``div u = f``.
     source: float = 0.0
