@@ -126,10 +126,10 @@ discovery.
 Triangle meshes 2D and writes an `.npz` cache next to the `.poly`; TetGen
 meshes 3D on every run and never caches (matching the ElectroSoft C++ software).
 Native mesher sources are git submodules under `dep/triangle` and
-`dep/tetgen` — the directories are empty in this checkout (submodules not
-initialized), so Triangle/TetGen must be built before mesh-generation tests
-run; `triangle`/`tetgen`-marked tests skip without the shared libraries.
-`+poly_cmd` supplies only the variable middle of the mesher switch string:
+`dep/tetgen`. Running `./configure` / `make setup` auto-initializes them
+and builds the shared libraries (`build/libtriangle.dylib`,
+`build/libtetgen.dylib`); `triangle`/`tetgen`-marked tests skip without
+them. `+poly_cmd` supplies only the variable middle of the mesher switch string:
 the driver prefixes `p` and appends `AfeQ` (2D) or `AfeeQ` (3D), so
 `+poly_cmd q` yields TetGen's `pqAfeeQ` and `+poly_cmd q34` yields Triangle's
 `pq34AfeQ`.
