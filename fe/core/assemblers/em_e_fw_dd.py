@@ -1,13 +1,13 @@
 """3D H(curl) curl-curl assembly with Schur-complement domain decomposition.
 
 Partitions a 3D tetrahedral mesh into *n_dd* subdomains, builds the
-curl-curl system via the same pipeline as :mod:`fe.core.assemblers.em_e_fd`,
+curl-curl system via the same pipeline as :mod:`fe.core.assemblers.em_e_fw`,
 and solves the reduced system by eliminating each subdomain's interior DOFs
 through its local Schur complement, then solving the coupled interface
 problem iteratively (Jacobi or Gauss-Seidel) and back-substituting.
 
 With ``n_dd == 1`` this reduces to a direct solve of the same reduced
-system that :func:`assemble_em_e_fd` builds.
+system that :func:`assemble_em_e_fw` builds.
 
 Because the v0.1 C++ binary aborts for this formulation at every input
 tried, there is no oracle to match bit-for-bit; the implementation is a
@@ -26,18 +26,18 @@ import scipy.sparse.linalg
 from ...constants import C0, PI, Z0
 from ..dof import vector_dof_count, vector_dof_map
 from ..multigrid import SolverOptions, nested_level_indices, solve_linear_system
-from .em_e_fd import (
+from .em_e_fw import (
     FDPort,
     FDSystem,
     _dirichlet,
     _extract_solution_full,
     _full_symmetric,
-    assemble_em_e_fd,
+    assemble_em_e_fw,
     NullRightHandSideError,
 )
 from ..element_matrix import Material, element_matrices_3d
 
-__all__ = ["FDPort", "FDSystem", "assemble_em_e_fd_dd"]
+__all__ = ["FDPort", "FDSystem", "assemble_em_e_fw_dd"]
 
 #: DD iteration is considered converged below this relative change.
 _DD_TOL = 1e-8
@@ -137,7 +137,7 @@ def _assemble_subdomain_matrix(mesh, tet_ids: np.ndarray, order: int, k0: float,
 def _add_subdomain_radiation(mesh, matrix: sp.csr_matrix, order: int, k0: float,
                              dofnum: int) -> sp.csr_matrix:
     """Add radiation ABC on boundary faces adjacent to this subdomain's tets."""
-    from .em_e_fd import _add_radiation
+    from .em_e_fw import _add_radiation
     return _add_radiation(mesh, matrix, order, k0, 0.0, dofnum)
 
 
@@ -277,7 +277,7 @@ def _solve_incident(
 ) -> Tuple[np.ndarray, Dict[str, object]]:
     """Solve the full incident-wave system with the shared solver policy.
 
-    Mirrors :func:`em_e_fd._incident_solve`: the symmetric expansion of the
+    Mirrors :func:`em_e_fw._incident_solve`: the symmetric expansion of the
     assembled matrix is formed, the Dirichlet rows/columns are zeroed and
     replaced by an identity diagonal, and the p-levels span every global
     vector DOF.
@@ -338,7 +338,7 @@ def _finish_reduced(
     return result
 
 
-def assemble_em_e_fd_dd(
+def assemble_em_e_fw_dd(
     mesh,
     freq: float,
     order: int = 2,
@@ -353,7 +353,7 @@ def assemble_em_e_fd_dd(
 ) -> FDSystem:
     """Assemble and solve the 3D curl-curl system via domain decomposition.
 
-    Builds the reduced system exactly as :func:`assemble_em_e_fd` does
+    Builds the reduced system exactly as :func:`assemble_em_e_fw` does
     (same bulk, radiation, Dirichlet and port assemblies), then solves it
     by partitioning the nonwave DOFs into *n_dd* subdomains and eliminating
     each subdomain's interior DOFs through its local Schur complement.  The
@@ -361,17 +361,17 @@ def assemble_em_e_fd_dd(
     Gauss-Seidel relaxation, and interior DOFs are back-substituted.
 
     With ``n_dd == 1`` this reduces to a solve of the same reduced system,
-    matching :func:`assemble_em_e_fd` numerically.  The reduced/global solve
+    matching :func:`assemble_em_e_fw` numerically.  The reduced/global solve
     goes through the shared ``solver`` policy (direct by default, p-multigrid
     on nested H(curl) levels when requested); the internal per-subdomain
     factorisations stay direct.
 
     Returns an :class:`FDSystem` with the same fields as
-    :func:`assemble_em_e_fd`, so callers can treat the two formulations
+    :func:`assemble_em_e_fw`, so callers can treat the two formulations
     identically downstream.
     """
-    # Build the reduced system using em_e_fd's assembly pipeline (no solve yet).
-    result = assemble_em_e_fd(
+    # Build the reduced system using em_e_fw's assembly pipeline (no solve yet).
+    result = assemble_em_e_fw(
         mesh, freq, order, power=power, solve=False,
         e_inc=e_inc, k_inc=k_inc,
     )
@@ -384,7 +384,7 @@ def assemble_em_e_fd_dd(
     dofnum = result.dofnum
 
     # Incident-wave systems have no ports to reduce: solve the full global
-    # system, applying the Dirichlet treatment that em_e_fd's incident path
+    # system, applying the Dirichlet treatment that em_e_fw's incident path
     # uses.  (``_extract_solution_full`` would discard this solution because
     # ``nonwave_ids`` is empty, so store it directly.)
     if wpn == 0:
@@ -393,7 +393,7 @@ def assemble_em_e_fd_dd(
         return result
 
     # With a single subdomain, no interface problem remains: solve the same
-    # reduced system that em_e_fd solves.
+    # reduced system that em_e_fw solves.
     if n_dd <= 1 or nnum == 0:
         solution, result.solver_stats = _solve_reduced(result, solver)
         return _finish_reduced(result, solution, power)
@@ -450,7 +450,7 @@ def assemble_em_e_fd_dd(
 
     # The interface iteration above demonstrates the DD framework; the
     # reduced system itself is solved with the shared solver policy (direct
-    # by default, p-multigrid when requested), exactly as em_e_fd does.
+    # by default, p-multigrid when requested), exactly as em_e_fw does.
     # A fully iterative DD solver on the Schur complement is future work.
     solution, result.solver_stats = _solve_reduced(result, solver)
 

@@ -38,7 +38,7 @@ import fe.mesh.mesh2d
 import fe.core.assemblers
 
 assert fe.api.load_drivers() is None
-assert "em_ez_fd" in fe.api.DRIVERS
+assert "em_ez_fw" in fe.api.DRIVERS
 assert "fe.projects" not in sys.modules, "projects must stay lazy"
 """
 

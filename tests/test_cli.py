@@ -40,7 +40,7 @@ def test_info_json(capsys):
     assert main(["info", "WR90", "--json"]) == EXIT_OK
     payload = json.loads(capsys.readouterr().out)
     assert payload["dimension"] == 3
-    assert payload["formula"] == "em_e_fd"
+    assert payload["formula"] == "em_e_fw"
     assert [b["type"] for b in payload["boundaries"]] == [
         "PerfectE",
         "WavePort",
@@ -52,7 +52,7 @@ def test_info_text(capsys):
     assert main(["info", "BilatFilter"]) == EXIT_OK
     text = capsys.readouterr().out
     assert "BilatFilter" in text
-    assert "em_ez_fd" in text
+    assert "em_ez_fw" in text
     assert "vacuum2" in text
 
 
@@ -69,7 +69,7 @@ def test_info_requires_name(capsys):
 def test_run_dry_run(capsys):
     assert main(["run", "WR90", "+f", "1e10", "+p", "2", "--dry-run"]) == EXIT_OK
     text = capsys.readouterr().out
-    assert "assembly:   em_e_fd" in text
+    assert "assembly:   em_e_fw" in text
     assert "frequency:  1e+10 Hz" in text
     assert "status:     dry run" in text
 
@@ -78,7 +78,7 @@ def test_run_json_implies_dry_run(capsys):
     assert main(["run", "WR90", "+f", "1e10", "--json"]) == EXIT_OK
     payload = json.loads(capsys.readouterr().out)
     assert payload["project"] == "WR90"
-    assert payload["assembly"] == "em_e_fd"
+    assert payload["assembly"] == "em_e_fw"
 
 
 def test_legacy_positional_frequency(capsys):
@@ -89,15 +89,15 @@ def test_legacy_positional_frequency(capsys):
 
 def test_run_without_driver_reports_not_ported(capsys):
     # Electrostatics has a driver since Phase 11; domain decomposition
-    # (Phase 9) is now ported via em_e_fd_dd.
-    assert main(["run", "WR90", "+f", "1e10", "+formula", "em_e_fd_dd", "+p", "2"]) == EXIT_OK
+    # (Phase 9) is now ported via em_e_fw_dd.
+    assert main(["run", "WR90", "+f", "1e10", "+formula", "em_e_fw_dd", "+p", "2"]) == EXIT_OK
 
 
-def test_em_av_fd_dry_run(capsys):
-    # em_av_fd (Phase 12) has a driver and WR90's two WavePort boundaries
+def test_em_av_fw_dry_run(capsys):
+    # em_av_fw (Phase 12) has a driver and WR90's two WavePort boundaries
     # carry five modes each, so order 1 solves to a 10 mode S-parameter
     # table instead of failing with "not enough dofs on wave_ports".
-    assert main(["run", "WR90", "+f", "1e10", "+formula", "em_av_fd", "+p", "1"]) == EXIT_OK
+    assert main(["run", "WR90", "+f", "1e10", "+formula", "em_av_fw", "+p", "1"]) == EXIT_OK
     text = capsys.readouterr().out
     assert "10 mode(s)" in text
 

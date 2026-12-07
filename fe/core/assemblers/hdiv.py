@@ -685,7 +685,7 @@ def assemble_mixed_poisson(
     solver_stats = None
     if solve and matrix.shape[0]:
         # Order 1 (RT0 x P0) has no p-hierarchy: keep the direct solver even
-        # when an iterative policy was requested, mirroring em_e_fd.
+        # when an iterative policy was requested, mirroring em_e_fw.
         opts = solver
         if opts is not None and order < 2:
             opts = opts.direct()

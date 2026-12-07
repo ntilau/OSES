@@ -1,7 +1,7 @@
 """Model-order reduction for multiport wave (S-parameter) responses.
 
 ``EM_WaveModelReduction`` / ``EM_WaveModelEvaluator``: a projection-based ROM
-built from frequency-sampled S-parameters (e.g. the output of an ``em_e_fd``
+built from frequency-sampled S-parameters (e.g. the output of an ``em_e_fw``
 sweep or a TouchStone file).  Each S-parameter entry is fitted independently
 with the bundled :mod:`rfm` Vector Fitting algorithm to a pole-residue model
 

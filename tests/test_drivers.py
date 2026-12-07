@@ -71,8 +71,8 @@ def test_read_skips_noise_and_missing_file(tmp_path: Path) -> None:
 
 def test_drivers_are_registered() -> None:
     api.load_drivers()
-    assert "em_ez_fd" in api.DRIVERS
-    assert "em_e_fd" in api.DRIVERS
+    assert "em_ez_fw" in api.DRIVERS
+    assert "em_e_fw" in api.DRIVERS
     assert "em_e_tl_eig" in api.DRIVERS
 
 
@@ -144,7 +144,7 @@ def test_matlab_mode_dumps_system_matrices(tmp_path: Path) -> None:
 
 
 @pytest.mark.tetgen
-def test_run_em_e_fd_writes_a_ten_port_touchstone(tmp_path: Path) -> None:
+def test_run_em_e_fw_writes_a_ten_port_touchstone(tmp_path: Path) -> None:
     """WR90's two WavePort boundaries carry five modes each (declared in the
     .poly), so the driven solve writes a 10-port Touchstone file."""
     options = parse_argv([str(REPO / "data" / "WR90.poly"), "+f", "1e10", "+p", "2"])
@@ -152,7 +152,7 @@ def test_run_em_e_fd_writes_a_ten_port_touchstone(tmp_path: Path) -> None:
     plan.output_dir = str(tmp_path)
     api.load_drivers()
     result = api.DRIVERS[plan.assembly](plan)
-    assert plan.assembly == "em_e_fd"
+    assert plan.assembly == "em_e_fw"
     path = tmp_path / "WR90.s10p"
     assert path.is_file()
     data = read_touchstone(path)
@@ -166,7 +166,7 @@ def test_run_em_e_fd_writes_a_ten_port_touchstone(tmp_path: Path) -> None:
 
 
 @pytest.mark.tetgen
-@pytest.mark.parametrize("assembly", ["em_e_fd_dd", "em_e_fd_nl"])
+@pytest.mark.parametrize("assembly", ["em_e_fw_dd", "em_e_fw_nl"])
 def test_dd_and_nl_drivers_forward_the_multigrid_option(
     tmp_path: Path, assembly: str
 ) -> None:

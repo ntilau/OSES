@@ -22,25 +22,25 @@ from dataclasses import dataclass, field as _dc_field
 from typing import Dict, List, Optional, Sequence
 
 ASSEMBLY_TYPES = (
-    "em_av_fd",
-    "em_e_fd",
-    "em_e_fd_dd",
-    "em_e_fd_nl",
+    "em_av_fw",
+    "em_e_fw",
+    "em_e_fw_dd",
+    "em_e_fw_nl",
     "em_v_qs",
-    "em_et_fd",
+    "em_et_fw",
     "em_a_qs",
     "em_dv_qs",
-    "em_ez_fd",
+    "em_ez_fw",
     "em_e_tl_eig",
 )
 
 SOLVER_TYPES = ("direct", "gmres")
 
-#: Alternate spellings accepted by ``+formula``.  C++ falls back to em_e_fd for
+#: Alternate spellings accepted by ``+formula``.  C++ falls back to em_e_fw for
 #: anything unknown, so unknown names are accepted rather than rejected.
 _FORMULA_ALIASES = {
-    "em_e_fd_schur": "em_e_fd_dd",
-    "em_e_fd_dd_schur": "em_e_fd_dd",
+    "em_e_fw_schur": "em_e_fw_dd",
+    "em_e_fw_dd_schur": "em_e_fw_dd",
 }
 
 class UsageError(ValueError):
@@ -50,7 +50,7 @@ def normalize_assembly(name: str) -> str:
     """Map a formula/assembly name to its canonical lowercase spelling."""
     value = str(name).strip().lower()
     value = _FORMULA_ALIASES.get(value, value)
-    return value if value in ASSEMBLY_TYPES else "em_e_fd"
+    return value if value in ASSEMBLY_TYPES else "em_e_fw"
 
 def normalize_solver(name: str) -> str:
     """Map a solver name; anything other than ``gmres`` is ``direct``."""
@@ -115,7 +115,7 @@ class Options:
 
     # C++ option members
     solver: str = "direct"
-    assembly: str = "em_e_fd"
+    assembly: str = "em_e_fw"
     name: str = ""
     dbg: bool = False
     dbl: bool = True
@@ -261,7 +261,7 @@ def _apply_legacy(opt: Options) -> None:
         opt.assembly = normalize_assembly(get_s("assembly"))
         opt.formula_explicit = True
 
-    # shorthand flags: +em_e_fd, +em_ez_fd, ...
+    # shorthand flags: +em_e_fw, +em_ez_fw, ...
     for name in ASSEMBLY_TYPES:
         if ov(name):
             opt.assembly = name

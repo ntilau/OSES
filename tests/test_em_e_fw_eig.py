@@ -1,4 +1,4 @@
-"""Tests for the 3D domain eigenmode assembler (em_e_fd_eig).
+"""Tests for the 3D domain eigenmode assembler (em_e_fw_eig).
 
 These pin the S/T assembly, the PerfectE Dirichlet collection, the static-mode
 filter and the resonant-frequency computation on a small hand-built tetrahedral
@@ -10,8 +10,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from fe.core.assemblers import assemble_em_e_fd_eig
-from fe.core.assemblers.em_e_fd_eig import _dirichlet_vector_dofs
+from fe.core.assemblers import assemble_em_e_fw_eig
+from fe.core.assemblers.em_e_fw_eig import _dirichlet_vector_dofs
 from fe.mesh.mesh3d import Mesh3D
 from fe.mesh.poly_header import Boundary, Solid
 
@@ -85,14 +85,14 @@ def test_dirichlet_collects_pec_edges() -> None:
 def test_free_dof_count_is_three() -> None:
     """Three edges are not on any PEC face."""
     mesh = _two_tet_mesh()
-    system = assemble_em_e_fd_eig(mesh, 1.0, solve=False)
+    system = assemble_em_e_fw_eig(mesh, 1.0, solve=False)
     assert system.free.tolist() == [6, 7, 8]
     assert system.dirichlet.tolist() == [0, 1, 2, 3, 4, 5]
 
 
 def test_s_and_t_are_symmetric() -> None:
     mesh = _two_tet_mesh()
-    system = assemble_em_e_fd_eig(mesh, 1.0, solve=False)
+    system = assemble_em_e_fw_eig(mesh, 1.0, solve=False)
     for name, mat in (("S", system.S), ("T", system.T)):
         dense = mat.toarray()
         np.testing.assert_allclose(dense, dense.T, atol=1e-12,
@@ -101,7 +101,7 @@ def test_s_and_t_are_symmetric() -> None:
 
 def test_t_is_positive_definite_on_free_dofs() -> None:
     mesh = _two_tet_mesh()
-    system = assemble_em_e_fd_eig(mesh, 1.0, solve=False)
+    system = assemble_em_e_fw_eig(mesh, 1.0, solve=False)
     tfree = system.T[system.free][:, system.free].toarray()
     np.testing.assert_allclose(tfree, tfree.T, atol=1e-12)
     assert np.all(np.linalg.eigvalsh(tfree) > 0.0)
@@ -109,7 +109,7 @@ def test_t_is_positive_definite_on_free_dofs() -> None:
 
 def test_s_is_positive_semidefinite_on_free_dofs() -> None:
     mesh = _two_tet_mesh()
-    system = assemble_em_e_fd_eig(mesh, 1.0, solve=False)
+    system = assemble_em_e_fw_eig(mesh, 1.0, solve=False)
     sfree = system.S[system.free][:, system.free].toarray()
     np.testing.assert_allclose(sfree, sfree.T, atol=1e-12)
     assert np.all(np.linalg.eigvalsh(sfree) >= -1e-9)
@@ -120,7 +120,7 @@ def test_s_is_positive_semidefinite_on_free_dofs() -> None:
 
 def test_eigenvalues_are_real_and_nonnegative() -> None:
     mesh = _two_tet_mesh()
-    system = assemble_em_e_fd_eig(mesh, 1e9, solve=True)
+    system = assemble_em_e_fw_eig(mesh, 1e9, solve=True)
     assert system.solver == "dense"
     # At most one eigenvalue per free DOF; static (curl-free) modes are
     # filtered out, so the count can be smaller than the free-DOF count.
@@ -132,14 +132,14 @@ def test_eigenvalues_are_real_and_nonnegative() -> None:
 def test_static_modes_are_filtered() -> None:
     """No eigenvalue is (numerically) zero after the static filter."""
     mesh = _two_tet_mesh()
-    system = assemble_em_e_fd_eig(mesh, 1e9, solve=True)
+    system = assemble_em_e_fw_eig(mesh, 1e9, solve=True)
     scale = np.max(np.abs(system.eigenvalues.real)) if system.eigenvalues.size else 1.0
     assert np.all(system.eigenvalues.real > 1e-9 * max(scale, 1.0))
 
 
 def test_resonant_frequencies_are_ordered() -> None:
     mesh = _two_tet_mesh()
-    system = assemble_em_e_fd_eig(mesh, 1e9, solve=True)
+    system = assemble_em_e_fw_eig(mesh, 1e9, solve=True)
     rf = system.resonant_frequencies
     assert np.all(np.diff(rf) >= 0.0)
     kc = system.cutoff_wavenumbers
@@ -149,7 +149,7 @@ def test_resonant_frequencies_are_ordered() -> None:
 
 def test_eigenvectors_have_zero_dirichlet_rows() -> None:
     mesh = _two_tet_mesh()
-    system = assemble_em_e_fd_eig(mesh, 1e9, solve=True)
+    system = assemble_em_e_fw_eig(mesh, 1e9, solve=True)
     assert system.eigenvectors is not None
     assert system.eigenvectors.shape[0] == system.dofnum
     np.testing.assert_allclose(
@@ -159,7 +159,7 @@ def test_eigenvectors_have_zero_dirichlet_rows() -> None:
 
 def test_n_modes_clamped() -> None:
     mesh = _two_tet_mesh()
-    system = assemble_em_e_fd_eig(mesh, 1e9, n_modes=1, solve=True)
+    system = assemble_em_e_fw_eig(mesh, 1e9, n_modes=1, solve=True)
     assert system.n_modes == 1
     assert system.eigenvalues.size == 1
     assert system.eigenvectors.shape[1] == 1
@@ -167,7 +167,7 @@ def test_n_modes_clamped() -> None:
 
 def test_arpack_falls_back_to_dense() -> None:
     mesh = _two_tet_mesh()
-    system = assemble_em_e_fd_eig(mesh, 1e9, solver="arpack", solve=True)
+    system = assemble_em_e_fw_eig(mesh, 1e9, solver="arpack", solve=True)
     assert system.solver in ("arpack", "dense")
     assert 0 < system.eigenvalues.size <= system.free.size
 
@@ -178,13 +178,13 @@ def test_zero_shift_is_rejected() -> None:
         # shift=0 with solver='arpack' hits the division-by-zero guard
         # in the shift-invert operator via -kk default only when kk=0; here
         # freq=0 gives kk=0 and shift defaults to 0.
-        assemble_em_e_fd_eig(mesh, 0.0, solver="arpack", solve=True)
+        assemble_em_e_fw_eig(mesh, 0.0, solver="arpack", solve=True)
 
 
 def test_unknown_solver_raises() -> None:
     mesh = _two_tet_mesh()
     with pytest.raises(ValueError, match="unknown solver"):
-        assemble_em_e_fd_eig(mesh, 1e9, solver="bogus", solve=True)
+        assemble_em_e_fw_eig(mesh, 1e9, solver="bogus", solve=True)
 
 
 def test_2d_mesh_raises() -> None:
@@ -197,12 +197,12 @@ def test_2d_mesh_raises() -> None:
         materials={}, boundaries=[], n_boundary_edges=3,
     )
     with pytest.raises(ValueError, match="requires a 3D"):
-        assemble_em_e_fd_eig(mesh, 1e9, solve=False)
+        assemble_em_e_fw_eig(mesh, 1e9, solve=False)
 
 
 def test_solve_false_returns_unsolved() -> None:
     mesh = _two_tet_mesh()
-    system = assemble_em_e_fd_eig(mesh, 1e9, solve=False)
+    system = assemble_em_e_fw_eig(mesh, 1e9, solve=False)
     assert system.eigenvalues.size == 0
     assert system.eigenvectors is None
     assert system.n_modes == 0

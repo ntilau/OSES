@@ -21,14 +21,14 @@ import → mesh → assemble → solve → export
 
 ### Solver formulations
 
-- **3D frequency-domain EM** (`em_e_fd`): curl-curl E-field solve with hierarchical
+- **3D frequency-domain EM** (`em_e_fw`): curl-curl E-field solve with hierarchical
   H(curl) edge elements (orders 1–4) and transfinite-element waveports — the default
-  and verified path. Variants: domain decomposition (`em_e_fd_dd`), Kerr nonlinear
-  harmonic balance (`em_e_fd_nl`), PEC cavity resonances (`em_e_fd_eig`).
-- **3D A–V formulation** (`em_av_fd`): H(curl) × H(grad) gauge-projected magnetic
+  and verified path. Variants: domain decomposition (`em_e_fw_dd`), Kerr nonlinear
+  harmonic balance (`em_e_fw_nl`), PEC cavity resonances (`em_e_fw_eig`).
+- **3D A–V formulation** (`em_av_fw`): H(curl) × H(grad) gauge-projected magnetic
   vector-potential / electric-scalar-potential solve.
-- **2D TMz** (`em_ez_fd`): scalar Helmholtz on Triangle triangulations.
-- **2D transverse-E** (`em_et_fd`): in-plane H(curl) edge elements with TFE ports.
+- **2D transverse-M** (`em_ez_fw`): scalar Helmholtz on Triangle triangulations.
+- **2D transverse-E** (`em_et_fw`): in-plane H(curl) edge elements with TFE ports.
 - **2D/3D cross-section eigenmodes** (`em_e_tl_eig`): TE/TM modes via dense, ARPACK
   shift-invert, or multilevel Rayleigh–Ritz eigensolvers.
 - **Electrostatics** (`em_v_qs`): nodal P1 quasistatic solve with per-region
@@ -121,7 +121,7 @@ make test                      # runs the pytest suite
 # 3D waveguide — mesh with TetGen (default switches), then solve
 python -m fe run WR90 +f 1e10 +poly +p 2
 
-# 2D TMz filter — mesh with Triangle, then solve
+# 2D transverse-M filter — mesh with Triangle, then solve
 python -m fe run BilatFilter +f 150e9 +poly +p 2
 
 # 2D cross-section eigenmodes (WR90_TL is the 2D cross-section of WR90)
@@ -149,19 +149,19 @@ success, `1` usage error, `2` formulation not ported, `3` I/O error.
 ## Formulations
 
 Formulations are auto-detected from the `#Formula` tag in each `.poly` file;
-CLI flags (`+formula NAME`, `+em_e_fd`, ...) override the file tag.
+CLI flags (`+formula NAME`, `+em_e_fw`, ...) override the file tag.
 
 | Formula | Description |
 |---------|-------------|
-| `em_e_fd` | 3D frequency-domain EM (curl-curl, default) |
-| `em_av_fd` | 3D A–V (H(curl) × H(grad)) gauge-projected formulation |
-| `em_ez_fd` | 2D TMz (scalar Helmholtz on a Triangle mesh) |
-| `em_et_fd` | 2D transverse-E (in-plane H(curl)) wave solver with TFE ports |
+| `em_e_fw` | 3D frequency-domain EM (curl-curl, default) |
+| `em_av_fw` | 3D A–V (H(curl) × H(grad)) gauge-projected formulation |
+| `em_ez_fw` | 2D transverse-M (scalar Helmholtz on a Triangle mesh) |
+| `em_et_fw` | 2D transverse-E (in-plane H(curl)) wave solver with TFE ports |
 | `em_e_tl_eig` | 2D cross-section / 3D waveport eigenmodes |
 | `em_v_qs` | Electrostatic quasistatic, 2D/3D nodal P1 (`f = 0`, use `+volt bnd V`) |
 | `em_dv_qs` | Mixed H(div) × H(grad) Poisson (`+source F`, `+flux BND UX UY [UZ]`) |
-| `em_e_fd_dd` | 3D frequency-domain EM with domain decomposition (`+dd N`) |
-| `em_e_fd_nl` | 3D Kerr nonlinear harmonic balance (`+nl H MAT KERR RELAX`) |
+| `em_e_fw_dd` | 3D frequency-domain EM with domain decomposition (`+dd N`) |
+| `em_e_fw_nl` | 3D Kerr nonlinear harmonic balance (`+nl H MAT KERR RELAX`) |
 
 `em_dv_qs` is a Python-only extension: it assembles the mixed Poisson problem
 `div u = f` with RT0×P0 (`+p 1`) or RT1×P1 (`+p 2`) elements and prescribes the
@@ -175,9 +175,9 @@ vanishes in 2D). `em_a_qs` solves the magnetostatic vector-potential Poisson
 equation `∇·∇A = J` with entering currents on conductors via `+cur <bnd> <I>`
 and prescribed `A` values via `+volt <bnd> <V>`.
 
-`em_e_fd_eig` (PEC cavity resonances from `S x = λ T x`) is registered for
+`em_e_fw_eig` (PEC cavity resonances from `S x = λ T x`) is registered for
 programmatic and test use but is absent from `ASSEMBLY_TYPES`, so
-`+formula em_e_fd_eig` falls back to `em_e_fd`.
+`+formula em_e_fw_eig` falls back to `em_e_fw`.
 
 ## CLI Options
 
@@ -193,16 +193,16 @@ programmatic and test use but is absent from `ASSEMBLY_TYPES`, so
 | `--remesh` | — | `fe mesh`: accepted; meshing always restarts from `.poly` |
 | | **Formulation** | |
 | `+formula NAME` | — | Select formulation by snake_case name |
-| `+em_e_fd` | — | 3D frequency-domain EM (curl-curl) |
-| `+em_av_fd` | — | 3D A–V (H(curl) × H(grad)) formulation |
+| `+em_e_fw` | — | 3D frequency-domain EM (curl-curl) |
+| `+em_av_fw` | — | 3D A–V (H(curl) × H(grad)) formulation |
 | `+em_e_tl_eig` | — | Waveport eigenmodes / 2D cross-section eigenmode |
-| `+em_ez_fd` | — | 2D TMz (scalar Helmholtz) |
-| `+em_et_fd` | — | 2D transverse-E (in-plane H(curl)) wave solver |
+| `+em_ez_fw` | — | 2D transverse-M (scalar Helmholtz) |
+| `+em_et_fw` | — | 2D transverse-E (in-plane H(curl)) wave solver |
 | `+em_v_qs` | — | Electrostatic quasistatic (2D/3D) |
 | `+em_a_qs` | — | Magnetostatic quasistatic (2D/3D), `+cur`/`+volt` data below |
 | `+em_dv_qs` | — | Mixed H(div) × H(grad) Poisson (source/flux data below) |
-| `+em_e_fd_dd` | — | 3D frequency-domain EM with domain decomposition |
-| `+em_e_fd_nl` | — | 3D Kerr nonlinear harmonic balance |
+| `+em_e_fw_dd` | — | 3D frequency-domain EM with domain decomposition |
+| `+em_e_fw_nl` | — | 3D Kerr nonlinear harmonic balance |
 | | **Frequency** | |
 | `+f FREQ` | — | Main frequency [Hz] (required; 0 = electrostatic) |
 | `+fs LF HF N` | — | Discrete frequency sweep over N points |
@@ -263,9 +263,9 @@ fe/
 ├── drivers.py        # per-formulation drivers and Touchstone I/O
 ├── paths.py          # model/mesh discovery (FE_DATA, caches)
 ├── core/
-│   ├── assemblers/   # em_e_fd, em_av_fd, em_ez_fd, em_et_fd, em_e_tl_eig,
+│   ├── assemblers/   # em_e_fw, em_av_fw, em_ez_fw, em_et_fw, em_e_tl_eig,
 │   │                 #   em_v_qs, em_dv_qs (mixed H(div)),
-│   │                 #   em_e_fd_eig, em_e_fd_dd, em_e_fd_nl
+│   │                 #   em_e_fw_eig, em_e_fw_dd, em_e_fw_nl
 │   ├── shape.py, shape3d.py, shape_hdiv.py, quadrature.py,
 │   │                 # quadrature_tables3d.py, element_matrix.py, dof.py
 │   │                 # reference kernels
@@ -300,7 +300,7 @@ The native mesher sources are not vendored: `tools/build_triangle.py` and
   S-parameters.
 - **Incident plane wave and radiation pattern** — `+Ex/+Ey/+Ez/+kx/+ky/+kz`
   drive the portless solve; `+rad` writes the far field and RCS.
-- **2D TMz solver** — scalar Helmholtz on Triangle triangulations.
+- **2D transverse-M solver** — scalar Helmholtz on Triangle triangulations.
 - **2D/3D electrostatic** — nodal P1 triangles or tetrahedra for quasistatic
   analysis, with optional per-region permittivity tensors and two-pass
   material updates through the Python API.
@@ -908,7 +908,7 @@ from fe import api, run, sweep, plan_run, dispatch, load_model, info, mesh
 | `mesh(project, options=None, argv=None, data=None, out_dir=None, write=True, dry_run=False)` | Mesh a model from its `.poly` file |
 
 The `Options` dataclass lives in `fe.core.options` and is built from `argv` via
-`parse_argv`. Unknown formulation names silently fall back to `em_e_fd`,
+`parse_argv`. Unknown formulation names silently fall back to `em_e_fw`,
 matching the C++ behavior. A formulation with no registered driver raises
 `NotPortedError`.
 
@@ -919,7 +919,7 @@ custom trailing sections. `#Formula` may be the first line or appear after the
 geometry; the parser is case-insensitive and order-independent.
 
 ```
-#Formula EM_EZ_FD
+#Formula EM_EZ_FW
 # NODES: num_nodes  dim  num_attributes  num_markers
 <idx> <x> <y> [<z>] <marker>
 # SEGMENTS: num_segments  num_markers
@@ -938,8 +938,8 @@ region attributes by their line order. The `#Boundaries` line *does* carry the
 boundary label used by the mesh markers. Boundary types: `PerfectE` (PEC),
 `PerfectH` (PMC), `Radiation`, `WavePort`, `LumpedPort`.
 
-`#Formula` values: `EM_E_FD` (3D), `EM_AV_FD` (3D A–V), `EM_EZ_FD` (2D TMz),
-`EM_ET_FD` (2D transverse-E), `EM_E_TL_EIG` / `EM_E_EIG_TL` (eigenmode),
+`#Formula` values: `EM_E_FW` (3D), `EM_AV_FW` (3D A–V), `EM_EZ_FW` (2D transverse-M),
+`EM_ET_FW` (2D transverse-E), `EM_E_TL_EIG` / `EM_E_EIG_TL` (eigenmode),
 `EM_V_QS` (electrostatic). A CLI formulation flag overrides the file.
 `em_dv_qs` is selected with `+formula em_dv_qs`; it has no `#Formula`
 tag because its source and flux are CLI data.

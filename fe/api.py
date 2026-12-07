@@ -23,15 +23,15 @@ from .mesh.poly_header import ModelInfo, read_poly_metadata
 from .paths import model_path
 #: Formulation → phase that supplies its Python driver.
 FORMULATION_PHASE = {
-    "em_av_fd": 12,
-    "em_ez_fd": 2,
-    "em_e_fd": 6,
-    "em_e_fd_eig": 7,
+    "em_av_fw": 12,
+    "em_ez_fw": 2,
+    "em_e_fw": 6,
+    "em_e_fw_eig": 7,
     "em_e_tl_eig": 7,
-    "em_e_fd_dd": 9,
-    "em_e_fd_nl": 10,
+    "em_e_fw_dd": 9,
+    "em_e_fw_nl": 10,
     "em_v_qs": 11,
-    "em_et_fd": 8,
+    "em_et_fw": 8,
     "em_dv_qs": 13,
     "em_a_qs": 14,
 }
@@ -154,10 +154,10 @@ def _validate(plan: RunPlan) -> None:
         )
     if plan.command == "mesh":
         return
-    if plan.assembly == "em_ez_fd" and plan.model.dimension != 2:
-        raise UsageError("em_ez_fd requires a 2D .poly model")
-    if plan.assembly == "em_et_fd" and plan.model.dimension != 2:
-        raise UsageError("em_et_fd requires a 2D .poly model")
+    if plan.assembly == "em_ez_fw" and plan.model.dimension != 2:
+        raise UsageError("em_ez_fw requires a 2D .poly model")
+    if plan.assembly == "em_et_fw" and plan.model.dimension != 2:
+        raise UsageError("em_et_fw requires a 2D .poly model")
     if plan.assembly == "em_v_qs" and plan.options.freq != 0.0:
         raise UsageError("em_v_qs requires +f 0")
 
@@ -180,7 +180,7 @@ def plan_run(
     model = load_model(options.name, data=data)
     assembly = effective_assembly(options, model)
     # ``preprocessing::preprocessing`` calls ``detectFormula`` only while the
-    # CLI still holds the default ``em_e_fd`` (an explicit ``+formula`` skips
+    # CLI still holds the default ``em_e_fw`` (an explicit ``+formula`` skips
     # it).  That function does more than pick the formulation: a
     # ``#Formula em_v_qs`` tag also forces ``opt->field``, which is why the
     # original C++ binary writes ``<model>_<freq>.vtk`` for the electrostatic models.

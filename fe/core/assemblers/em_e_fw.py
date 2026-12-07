@@ -1,6 +1,6 @@
 """3D H(curl) curl-curl assembly with transfinite-element waveports.
 
-Line-by-line port of ``cpp/src/assemble_em_e_fd.cpp`` together with the two
+Line-by-line port of ``cpp/src/assemble_em_e_fw.cpp`` together with the two
 functions it delegates to:
 
 * ``assembler::compute_waveport_modes`` (``cpp/src/factory.cpp``), which builds
@@ -83,7 +83,7 @@ from .port_pencil import (
     solve_reduced_pencil,
 )
 
-__all__ = ["FDPort", "FDSystem", "assemble_em_e_fd", "compute_waveguide_modes"]
+__all__ = ["FDPort", "FDSystem", "assemble_em_e_fw", "compute_waveguide_modes"]
 
 
 @dataclass
@@ -125,7 +125,7 @@ class FDPort:
 
 @dataclass
 class FDSystem:
-    """Everything the 3D ``em_e_fd`` assembler produced."""
+    """Everything the 3D ``em_e_fw`` assembler produced."""
 
     mesh: object
     freq: float
@@ -487,7 +487,7 @@ def _port_modes(
 
     # Convert from beta_phys (real for propagating) to the gamma convention
     # (imaginary for propagating): gamma = sqrt(kc^2 - k0^2) = sqrt(mode_lambda).
-    # This matches em_av_fd and the reference C++ Eigen.cpp ModeBeta.
+    # This matches em_av_fw and the reference C++ Eigen.cpp ModeBeta.
     gamma = np.sqrt(mode_lambda)
     g_real = np.abs(gamma.real)
     g_imag = np.abs(gamma.imag)
@@ -587,7 +587,7 @@ def compute_waveguide_modes(
 # ── driver ──────────────────────────────────────────────────────────────────
 
 
-def assemble_em_e_fd(
+def assemble_em_e_fw(
     mesh,
     freq: float,
     order: int = 2,
@@ -604,7 +604,7 @@ def assemble_em_e_fd(
 
     ``e_inc``/``k_inc`` are the ``+einc`` incident plane-wave parameters in
     the reference's units (the electric-field vector and the propagation
-    direction).  As in ``assemble_em_e_fd.cpp`` the incident-wave branch runs
+    direction).  As in ``assemble_em_e_fw.cpp`` the incident-wave branch runs
     only when the model has no waveports; with ports the TFE reduction wins.
 
     Wave-port eigenproblems are solved with shift-invert ARPACK; ``eig_tol``
@@ -748,7 +748,7 @@ def _incident_solve(
     log=None,
     t_assembly: float = 0.0,
 ) -> FDSystem:
-    """``assemble_em_e_fd.cpp``'s ``else if(opt->einc)`` branch.
+    """``assemble_em_e_fw.cpp``'s ``else if(opt->einc)`` branch.
 
     ``kEinc`` is scaled by ``k0`` and ``polEinc`` by ``1/sqrt(2)``; every
     ``Radiation`` face contributes ``i*k0*f`` to ``B``.  The Dirichlet rows

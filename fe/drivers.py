@@ -12,7 +12,7 @@ The drivers mirror the ``main.cpp`` flow of the original C++ version:
    frequency to ``<project>.s<N>p`` (merging with frequencies already in the
    file, exactly like ``post_processor::save_data``).
 
-``em_ez_fd`` (Phase 2), ``em_e_fd`` (Phase 6), ``em_e_tl_eig`` (Phase 7) and
+``em_ez_fw`` (Phase 2), ``em_e_fw`` (Phase 6), ``em_e_tl_eig`` (Phase 7) and
 ``em_v_qs`` (Phase 11) have drivers; :func:`install` registers them and
 :data:`fe.api.DRIVERS` remains the single source of truth.
 """
@@ -40,22 +40,22 @@ from .core.assemblers import (
     TMzSystem,
     assemble_em_a_qs,
     assemble_em_a_qs_3d,
-    assemble_em_av_fd,
-    assemble_em_e_fd,
-    assemble_em_e_fd_dd,
-    assemble_em_e_fd_eig,
-    assemble_em_e_fd_nl,
+    assemble_em_av_fw,
+    assemble_em_e_fw,
+    assemble_em_e_fw_dd,
+    assemble_em_e_fw_eig,
+    assemble_em_e_fw_nl,
     assemble_em_v_qs,
     assemble_em_v_qs_3d,
     assemble_em_e_tl_eig,
-    assemble_em_et_fd,
-    assemble_em_ez_fd,
+    assemble_em_et_fw,
+    assemble_em_ez_fw,
     assemble_mixed_poisson,
     compute_waveguide_modes,
     uniform_flux_dofs,
 )
-from .core.assemblers.em_et_fd import extract_solution_full as extract_et_solution_full
-from .core.assemblers.em_ez_fd import extract_solution_full as extract_tmz_solution_full
+from .core.assemblers.em_et_fw import extract_solution_full as extract_et_solution_full
+from .core.assemblers.em_ez_fw import extract_solution_full as extract_tmz_solution_full
 from .core.multigrid import SolverOptions
 from .mesh.mesh2d import mesh_from_poly
 from .mesh.mesh3d import mesh3d_from_poly
@@ -71,15 +71,15 @@ __all__ = [
     "merge_touchstone",
     "read_touchstone",
     "run_em_a_qs",
-    "run_em_av_fd",
-    "run_em_e_fd",
-    "run_em_e_fd_dd",
-    "run_em_e_fd_eig",
-    "run_em_e_fd_nl",
+    "run_em_av_fw",
+    "run_em_e_fw",
+    "run_em_e_fw_dd",
+    "run_em_e_fw_eig",
+    "run_em_e_fw_nl",
     "run_em_v_qs",
     "run_em_e_tl_eig",
-    "run_em_et_fd",
-    "run_em_ez_fd",
+    "run_em_et_fw",
+    "run_em_ez_fw",
     "run_em_dv_qs",
     "write_touchstone",
 ]
@@ -334,7 +334,7 @@ def _solve_system(
     plan: api.RunPlan,
     solve: bool = True,
 ) -> TMzSystem:
-    return assemble_em_ez_fd(
+    return assemble_em_ez_fw(
         mesh,
         freq,
         plan.options.p_ord,
@@ -350,7 +350,7 @@ def _solve_system_et(
     plan: api.RunPlan,
     solve: bool = True,
 ) -> ETSystem:
-    return assemble_em_et_fd(
+    return assemble_em_et_fw(
         mesh,
         freq,
         plan.options.p_ord,
@@ -436,7 +436,7 @@ def _write_sparams(
     )
 
 
-def run_em_ez_fd(plan: api.RunPlan, log=None) -> SolverResult:
+def run_em_ez_fw(plan: api.RunPlan, log=None) -> SolverResult:
     """Driver for the 2D TMz scalar Helmholtz formulation."""
     options = plan.options
     result = _new_result(plan)
@@ -508,7 +508,7 @@ def run_em_ez_fd(plan: api.RunPlan, log=None) -> SolverResult:
     return result
 
 
-def run_em_et_fd(plan: api.RunPlan, log=None) -> SolverResult:
+def run_em_et_fw(plan: api.RunPlan, log=None) -> SolverResult:
     """Driver for the 2D transverse-E (in-plane) H(curl) formulation."""
     options = plan.options
     result = _new_result(plan)
@@ -576,10 +576,10 @@ def run_em_et_fd(plan: api.RunPlan, log=None) -> SolverResult:
     return result
 
 
-def run_em_av_fd(plan: api.RunPlan, log=None) -> SolverResult:
+def run_em_av_fw(plan: api.RunPlan, log=None) -> SolverResult:
     """Driver for the 3D H(curl) x H(grad) A-V formulation.
 
-    Like :func:`run_em_e_fd` but assembles the mixed vector-potential /
+    Like :func:`run_em_e_fw` but assembles the mixed vector-potential /
     scalar-potential system with the gauge-fixing projector.  The reference
     C++ re-meshes the PLC with TetGen on every run and never caches the
     result, so the mesh is generated here and reused for the whole frequency
@@ -603,7 +603,7 @@ def run_em_av_fd(plan: api.RunPlan, log=None) -> SolverResult:
             log.frequency(freq)
             t_freq = time.perf_counter()
         t_assemble = time.perf_counter()
-        system = assemble_em_av_fd(
+        system = assemble_em_av_fw(
             mesh,
             freq,
             options.p_ord,
@@ -665,7 +665,7 @@ def run_em_av_fd(plan: api.RunPlan, log=None) -> SolverResult:
     return result
 
 
-def run_em_e_fd(plan: api.RunPlan, log=None) -> SolverResult:
+def run_em_e_fw(plan: api.RunPlan, log=None) -> SolverResult:
     """Driver for the 3D H(curl) curl-curl formulation.
 
     The reference C++ re-meshes the PLC with TetGen on every run and never caches the
@@ -694,7 +694,7 @@ def run_em_e_fd(plan: api.RunPlan, log=None) -> SolverResult:
         if log is not None:
             log.frequency(freq)
             t_freq = time.perf_counter()
-        system = assemble_em_e_fd(
+        system = assemble_em_e_fw(
             mesh,
             freq,
             options.p_ord,
@@ -752,10 +752,10 @@ def run_em_e_fd(plan: api.RunPlan, log=None) -> SolverResult:
     return result
 
 
-def run_em_e_fd_dd(plan: api.RunPlan, log=None) -> SolverResult:
+def run_em_e_fw_dd(plan: api.RunPlan, log=None) -> SolverResult:
     """Driver for the 3D H(curl) curl-curl formulation with domain decomposition.
 
-    Like :func:`run_em_e_fd` but solves the reduced system via Schur-complement
+    Like :func:`run_em_e_fw` but solves the reduced system via Schur-complement
     domain decomposition, partitioning the mesh into *n_dd* subdomains and
     iterating on the interface with Jacobi or Gauss-Seidel relaxation.
     """
@@ -780,7 +780,7 @@ def run_em_e_fd_dd(plan: api.RunPlan, log=None) -> SolverResult:
             log.frequency(freq)
             t_freq = time.perf_counter()
         t_assemble = time.perf_counter()
-        system = assemble_em_e_fd_dd(
+        system = assemble_em_e_fw_dd(
             mesh,
             freq,
             options.p_ord,
@@ -840,10 +840,10 @@ def run_em_e_fd_dd(plan: api.RunPlan, log=None) -> SolverResult:
     return result
 
 
-def run_em_e_fd_nl(plan: api.RunPlan, log=None) -> SolverResult:
+def run_em_e_fw_nl(plan: api.RunPlan, log=None) -> SolverResult:
     """Driver for the 3D H(curl) curl-curl formulation with Kerr nonlinearity.
 
-    Like :func:`run_em_e_fd` but solves the nonlinear system via fixed-point
+    Like :func:`run_em_e_fw` but solves the nonlinear system via fixed-point
     iteration on the Kerr-shifted permittivity.  The ``+nl`` flag selects the
     nonlinear material, number of harmonics, Kerr coefficient and relaxation
     factor.
@@ -866,7 +866,7 @@ def run_em_e_fd_nl(plan: api.RunPlan, log=None) -> SolverResult:
             log.frequency(freq)
             t_freq = time.perf_counter()
         t_assemble = time.perf_counter()
-        system = assemble_em_e_fd_nl(
+        system = assemble_em_e_fw_nl(
             mesh,
             freq,
             options.p_ord,
@@ -928,7 +928,7 @@ def run_em_e_fd_nl(plan: api.RunPlan, log=None) -> SolverResult:
     return result
 
 
-def _run_em_e_fd_eigen(
+def _run_em_e_fw_eigen(
     plan: api.RunPlan, mesh, options, result: SolverResult, log=None
 ) -> SolverResult:
     """Waveguide port eigenmode analysis for a 3D wave-port model.
@@ -979,7 +979,7 @@ def run_em_e_tl_eig(plan: api.RunPlan, log=None) -> SolverResult:
     model is the mesh ``.vtk`` from the project constructor.
 
     A 3D wave-port model is handled as a waveguide port eigenmode analysis
-    (``em_e_fd`` port machinery via ARPACK shift-invert): the driven system is
+    (``em_e_fw`` port machinery via ARPACK shift-invert): the driven system is
     not assembled and no Touchstone file is written.
     """
     options = plan.options
@@ -989,8 +989,8 @@ def run_em_e_tl_eig(plan: api.RunPlan, log=None) -> SolverResult:
         t_mesh = time.perf_counter()
         mesh = _mesh_for_plan(plan)
         _log_mesh(log, mesh, time.perf_counter() - t_mesh)
-        result.assembly = "em_e_fd"
-        return _run_em_e_fd_eigen(plan, mesh, options, result, log=log)
+        result.assembly = "em_e_fw"
+        return _run_em_e_fw_eigen(plan, mesh, options, result, log=log)
 
     t_mesh = time.perf_counter()
     mesh = mesh_from_poly(
@@ -1028,7 +1028,7 @@ def run_em_e_tl_eig(plan: api.RunPlan, log=None) -> SolverResult:
     return result
 
 
-def run_em_e_fd_eig(plan: api.RunPlan, log=None) -> SolverResult:
+def run_em_e_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
     """Driver for 3D domain eigenmodes (EM_EigenModeSolver).
 
     Solves the generalized eigenproblem S x = lambda T x on a tetrahedral
@@ -1051,7 +1051,7 @@ def run_em_e_fd_eig(plan: api.RunPlan, log=None) -> SolverResult:
             log.frequency(freq)
             t_freq = time.perf_counter()
         t_assemble = time.perf_counter()
-        system = assemble_em_e_fd_eig(
+        system = assemble_em_e_fw_eig(
             mesh,
             freq,
             options.p_ord,
@@ -1388,14 +1388,14 @@ def run_em_dv_qs(plan: api.RunPlan, log=None) -> SolverResult:
 def install() -> None:
     """Register the available drivers in :data:`fe.api.DRIVERS`."""
     api.DRIVERS.setdefault("em_a_qs", run_em_a_qs)
-    api.DRIVERS.setdefault("em_av_fd", run_em_av_fd)
-    api.DRIVERS.setdefault("em_ez_fd", run_em_ez_fd)
-    api.DRIVERS.setdefault("em_e_fd", run_em_e_fd)
-    api.DRIVERS.setdefault("em_e_fd_dd", run_em_e_fd_dd)
-    api.DRIVERS.setdefault("em_e_fd_eig", run_em_e_fd_eig)
-    api.DRIVERS.setdefault("em_e_fd_nl", run_em_e_fd_nl)
+    api.DRIVERS.setdefault("em_av_fw", run_em_av_fw)
+    api.DRIVERS.setdefault("em_ez_fw", run_em_ez_fw)
+    api.DRIVERS.setdefault("em_e_fw", run_em_e_fw)
+    api.DRIVERS.setdefault("em_e_fw_dd", run_em_e_fw_dd)
+    api.DRIVERS.setdefault("em_e_fw_eig", run_em_e_fw_eig)
+    api.DRIVERS.setdefault("em_e_fw_nl", run_em_e_fw_nl)
     api.DRIVERS.setdefault("em_e_tl_eig", run_em_e_tl_eig)
-    api.DRIVERS.setdefault("em_et_fd", run_em_et_fd)
+    api.DRIVERS.setdefault("em_et_fw", run_em_et_fw)
     api.DRIVERS.setdefault("em_v_qs", run_em_v_qs)
     api.DRIVERS.setdefault("em_dv_qs", run_em_dv_qs)
 

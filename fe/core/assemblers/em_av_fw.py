@@ -37,7 +37,7 @@ With no waveports and no incident wave the reference throws
 ``Null Right Hand Side``; so does this port.
 
 The linear solve defaults to SuperLU on the full symmetric expansion of the
-one-triangle matrix, same as em_e_fd.  ``solver=SolverOptions(...)`` with
+one-triangle matrix, same as em_e_fw.  ``solver=SolverOptions(...)`` with
 ``+mg`` instead runs p-multigrid-preconditioned GMRES; the mixed scalar/vector
 levels come from :func:`fe.core.multigrid.mixed_level_indices`, and the port
 modal amplitudes are carried identically at every level.
@@ -75,9 +75,9 @@ from ..element_matrix import (
 )
 from ..multigrid import SolverOptions, mixed_level_indices, solve_linear_system
 from .errors import NullRightHandSideError
-from .em_e_fd import _full_symmetric, _dense_to_sparse
+from .em_e_fw import _full_symmetric, _dense_to_sparse
 
-__all__ = ["AVSystem", "assemble_em_av_fd"]
+__all__ = ["AVSystem", "assemble_em_av_fw"]
 
 #: ``DBL_MIN``, the reference's starting value for ``maxepsr``/``maxmur``.
 _DBL_MIN = float.fromhex("0x0.0000000000001p-1022")
@@ -129,7 +129,7 @@ class AVPort:
 
 @dataclass
 class AVSystem:
-    """Everything the 3D ``em_av_fd`` assembler produced.
+    """Everything the 3D ``em_av_fw`` assembler produced.
 
     The global DoF layout is ``[V, A]``: the first ``dofnum_s`` DoFs are the
     scalar (H(grad)) unknowns, the next ``dofnum_v`` DoFs are the vector
@@ -440,7 +440,7 @@ def _assemble_bulk(
         # Diagonal scaling D (n_vector_tet): -1 for marked PEC edges, 1 else.
         # The projector P = [G, D] maps [V, A] DoFs to edge DoFs for the mass
         # matrix term P^T*T*P.  With D=1 on free A DoFs, the A-A block of
-        # -kk*P^T*T*P is -k0^2*T (matching em_e_fd's -kk*T), not -k0^4*T.
+        # -kk*P^T*T*P is -k0^2*T (matching em_e_fw's -kk*T), not -k0^4*T.
         D = np.ones(n_vector_tet, dtype=float)
         for edge_idx in range(n_vector_tet):
             if int(v_dofs[edge_idx]) in marked_set:
@@ -723,7 +723,7 @@ def _port_modes_av(
     beta = real + 1j * imag
 
     # Order TE10-first: ascending cutoff wavenumber kc = sqrt(kk + lambda),
-    # matching em_e_fd's postprocess_modes ordering.
+    # matching em_e_fw's postprocess_modes ordering.
     kc2 = kk + np.asarray(values, dtype=complex)
     order_idx = np.argsort(np.real(kc2), kind="stable")
     beta = beta[order_idx]
@@ -774,7 +774,7 @@ def _port_modes_av(
 # ── driver ──────────────────────────────────────────────────────────────────
 
 
-def assemble_em_av_fd(
+def assemble_em_av_fw(
     mesh,
     freq: float,
     order: int = 2,
@@ -791,7 +791,7 @@ def assemble_em_av_fd(
     """Assemble and (by default) solve the 3D H(curl) x H(grad) A-V system.
 
     ``e_inc``/``k_inc`` are the incident plane-wave parameters.  As in
-    ``assemble_em_e_fd`` the incident-wave branch runs only when the model has
+    ``assemble_em_e_fw`` the incident-wave branch runs only when the model has
     no waveports.
 
     *solver* selects the linear-solve policy for the combined A-V system.
@@ -1114,7 +1114,7 @@ def _reduce_and_solve(
 
     # ── Step 2: extract the port blocks from the ORIGINAL matrix ─────────
     # Read a_wp from the original matrix (diagonal intact) and expand to full
-    # symmetric form, exactly as em_e_fd does (C++ AssLin.cpp lines 448-452).
+    # symmetric form, exactly as em_e_fw does (C++ AssLin.cpp lines 448-452).
     wnum = int(wp_ids.size)
     a_wp_orig = matrix[np.ix_(wp_global, wp_global)].toarray()
     a_wp = a_wp_orig + a_wp_orig.T - np.diag(np.diag(a_wp_orig))

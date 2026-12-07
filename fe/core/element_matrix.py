@@ -378,7 +378,7 @@ def einc_face_vector(
 
     Line-by-line port of the third ``ele_mat`` constructor in
     ``cpp/src/element_matrix.cpp``.  The returned ``(numv,)`` vector is the
-    face integral ``Nv^T E_inc`` that ``assemble_em_e_fd`` adds to ``B`` with
+    face integral ``Nv^T E_inc`` that ``assemble_em_e_fw`` adds to ``B`` with
     an extra ``i k0`` factor.
 
     Conventions carried over verbatim:

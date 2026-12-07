@@ -1,7 +1,7 @@
 """Gaussian quadrature tables in the v0.1 C++ conventions.
 
 ``cpp/src/quadrature.cpp`` selects a rule from the constructor argument,
-and ``assembler_em_ez_fd`` builds ``quad(opt->p_ord + 1)``.  The rules are
+and ``assembler_em_ez_fw`` builds ``quad(opt->p_ord + 1)``.  The rules are
 reproduced verbatim: the point sets are the classical Strang/Liu tables for
 orders 1-3 and a 64-point tensor-product Gauss rule for orders 4 and 5
 (``Quad.cpp`` reuses the same 64-point table for case 5).  Weights

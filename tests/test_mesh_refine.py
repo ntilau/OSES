@@ -115,7 +115,7 @@ def _mesh_counts(path: Path) -> tuple:
 @pytest.mark.parametrize(
     "model, assembly, argv",
     [
-        ("ModelScatteringVoid.poly", "em_ez_fd", ["+f", "299792458", "+p", "2"]),
+        ("ModelScatteringVoid.poly", "em_ez_fw", ["+f", "299792458", "+p", "2"]),
         ("WR90_TL.poly", "em_e_tl_eig", ["+f", "1e10", "+p", "2"]),
     ],
 )

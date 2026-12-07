@@ -1,6 +1,6 @@
 # Performance — WR90 runtime comparison (Python port vs ElectroSoft C++ software)
 
-Measurements of the Python reference path (`fe`, `em_e_fd`) against the ElectroSoft C++ software
+Measurements of the Python reference path (`fe`, `em_e_fw`) against the ElectroSoft C++ software
 oracle on the same model, frequency and discretization. Both codes produce
 agreeing S-parameters (see *Correctness anchor* below), so the timings are an
 apples-to-apples comparison of the two implementations rather than of two

@@ -11,7 +11,7 @@ Level orders
 ------------
 * H(curl), ``kind="vector"``: ``[1]``, ``[2, 1]``, ``[3, 2, 1]``, ``[4, 2, 1]``.
 * H1, ``kind="scalar"``: ``[1]``, ``[2, 1]``, ``[3, 2, 1]``, ``[4]``.
-* Mixed H(grad) x H(curl) (``em_av_fd``): the two chains are paired
+* Mixed H(grad) x H(curl) (``em_av_fw``): the two chains are paired
   positionally, padding the shorter chain with its coarsest order, giving
   ``[(1, 1)]``, ``[(2, 2), (1, 1)]``, ``[(3, 3), (2, 2), (1, 1)]`` and
   ``[(4, 4), (4, 2), (4, 1)]``.

@@ -1,7 +1,7 @@
 """Tests for the 2D cross-section eigenmode assembler.
 
 These pin the bookkeeping -- DOF counts, the shift, the free sets, the guards --
-and the parity with the ``em_e_fd`` waveport formulation: the Zhu-Cangellaris
+and the parity with the ``em_e_fw`` waveport formulation: the Zhu-Cangellaris
 Schur complement, the ascending-cutoff selection, the B-orthonormalized mode
 vectors and the sweep tracking.
 """
@@ -162,7 +162,7 @@ def test_rejects_3d_meshes_with_the_reference_message() -> None:
         assemble_em_e_tl_eig(mesh, 1e9)
     assert str(caught.value) == (
         "em_e_tl_eig requires a 2D cross-section mesh "
-        "(use +formula em_e_fd for 3D)"
+        "(use +formula em_e_fw for 3D)"
     )
 
 
@@ -173,7 +173,7 @@ def test_rejects_waveport_models_with_the_reference_message() -> None:
         assemble_em_e_tl_eig(mesh, 1e9)
     assert str(caught.value) == (
         "em_e_tl_eig does not support models with waveport boundaries; "
-        "use +formula em_ez_fd for driven 2D waveport simulation"
+        "use +formula em_ez_fw for driven 2D waveport simulation"
     )
 
 

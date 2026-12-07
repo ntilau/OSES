@@ -36,7 +36,7 @@ from ..dof import face_dof_map, vector_dof_count, vector_dof_map
 from ..element_matrix import Material, element_matrices_3d
 from .errors import NullRightHandSideError
 
-__all__ = ["FDEigSystem", "assemble_em_e_fd_eig"]
+__all__ = ["FDEigSystem", "assemble_em_e_fw_eig"]
 
 #: Eigenvalues below this (relative to the largest) are treated as static
 #: curl-free modes and discarded.
@@ -189,7 +189,7 @@ def _eig_arpack(S_free, T_free, nmodes: int, shift: float, eig_tol: float):
     return lam, vectors
 
 
-def assemble_em_e_fd_eig(
+def assemble_em_e_fw_eig(
     mesh,
     freq: float,
     order: int = 1,
@@ -224,7 +224,7 @@ def assemble_em_e_fd_eig(
         When ``False`` only the matrices and DOF bookkeeping are returned.
     """
     if getattr(mesh, "n_tetras", 0) == 0:
-        raise ValueError("em_e_fd_eig requires a 3D tetrahedral mesh")
+        raise ValueError("em_e_fw_eig requires a 3D tetrahedral mesh")
 
     order = int(order)
     freq = float(freq)

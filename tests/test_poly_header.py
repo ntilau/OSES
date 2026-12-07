@@ -8,7 +8,7 @@ def test_wr90_metadata():
     model = read_poly_metadata(model_path("WR90"))
     assert model.name == "WR90"
     assert model.dimension == 3
-    assert model.formula == "em_e_fd"
+    assert model.formula == "em_e_fw"
     assert model.n_nodes == 8
     assert model.n_faces == 6
     assert model.n_holes == 0
@@ -30,7 +30,7 @@ def test_wr90_metadata():
 def test_bilat_filter_metadata():
     model = read_poly_metadata(model_path("BilatFilter"))
     assert model.dimension == 2
-    assert model.formula == "em_ez_fd"
+    assert model.formula == "em_ez_fw"
     assert model.n_nodes == 28
     assert model.n_segments == 28
     assert model.n_holes == 0

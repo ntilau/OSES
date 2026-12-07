@@ -15,5 +15,5 @@ class NullRightHandSideError(RuntimeError):
     """The original C++ ``### ERROR: Null Right Hand Side ###`` abort (exit 1).
 
     Raised when a model has neither waveports nor an incident plane wave
-    (``em_e_fd``), or no boundary carries a voltage (``em_v_qs``).
+    (``em_e_fw``), or no boundary carries a voltage (``em_v_qs``).
     """

@@ -1,4 +1,4 @@
-#Formula EM_EZ_FD
+#Formula EM_EZ_FW
 #
 # 2D microstrip patch at 77 GHz: ground plane at y=0 (PEC) with a centered
 # wave-port slot, patch at y=0.508 (PEC), air region above up to y=2.

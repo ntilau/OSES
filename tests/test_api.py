@@ -20,7 +20,7 @@ from fe.core.options import UsageError, normalize_assembly, parse_argv
 def test_plan_uses_cli_frequency_and_order():
     plan = plan_run("WR90", argv=["+f", "1e10", "+p", "2"])
     assert plan.project == "WR90"
-    assert plan.assembly == "em_e_fd"
+    assert plan.assembly == "em_e_fw"
     assert plan.frequency == 1e10
     assert plan.options.p_ord == 2
     assert plan.frequencies == [1e10]
@@ -28,15 +28,15 @@ def test_plan_uses_cli_frequency_and_order():
 
 def test_file_formula_selects_2d_solver():
     plan = plan_run("BilatFilter", argv=["+f", "150e9", "+p", "2"])
-    assert plan.assembly == "em_ez_fd"
+    assert plan.assembly == "em_ez_fw"
     assert plan.dimension == 2
 
 
 def test_explicit_formula_overrides_file():
-    plan = plan_run("BilatFilter", argv=["+formula", "em_e_fd"])
-    assert plan.assembly == "em_e_fd"
-    options = parse_argv(["BilatFilter", "+formula", "em_e_fd"])
-    assert effective_assembly(options, load_model("BilatFilter")) == "em_e_fd"
+    plan = plan_run("BilatFilter", argv=["+formula", "em_e_fw"])
+    assert plan.assembly == "em_e_fw"
+    options = parse_argv(["BilatFilter", "+formula", "em_e_fw"])
+    assert effective_assembly(options, load_model("BilatFilter")) == "em_e_fw"
 
 
 def test_electrostatic_requires_zero_frequency():
@@ -63,7 +63,7 @@ def test_formula_tag_forces_field_export_for_electrostatics():
 
 def test_2d_scalar_rejects_3d_model():
     with pytest.raises(UsageError):
-        plan_run("WR90", argv=["+formula", "em_ez_fd"])
+        plan_run("WR90", argv=["+formula", "em_ez_fw"])
 
 
 def test_invalid_polynomial_order():
@@ -83,10 +83,10 @@ def test_dry_run_returns_plan():
     assert plan.command == "run"
 
 
-def test_em_e_fd_nl_is_ported():
-    # em_e_fd_nl (Phase 10) now has a driver; without +nl options it falls
-    # back to the linear em_e_fd solve.
-    result = run("WR90", argv=["+f", "1e10", "+formula", "em_e_fd_nl", "+p", "2"])
+def test_em_e_fw_nl_is_ported():
+    # em_e_fw_nl (Phase 10) now has a driver; without +nl options it falls
+    # back to the linear em_e_fw solve.
+    result = run("WR90", argv=["+f", "1e10", "+formula", "em_e_fw_nl", "+p", "2"])
     assert result.systems[0].S is not None
 
 
@@ -102,7 +102,7 @@ def test_ported_formulations_have_a_driver():
 
     Phases 2, 6, 7, 9, 10, 11, 12, 13 and 14 landed drivers.
     """
-    ported = {"em_av_fd", "em_ez_fd", "em_et_fd", "em_e_fd", "em_e_fd_dd", "em_e_fd_eig", "em_e_fd_nl", "em_e_tl_eig", "em_v_qs", "em_dv_qs", "em_a_qs"}
+    ported = {"em_av_fw", "em_ez_fw", "em_et_fw", "em_e_fw", "em_e_fw_dd", "em_e_fw_eig", "em_e_fw_nl", "em_e_tl_eig", "em_v_qs", "em_dv_qs", "em_a_qs"}
     load_drivers()
     for name in FORMULATION_PHASE:
         if name in ported:
@@ -111,11 +111,11 @@ def test_ported_formulations_have_a_driver():
             assert name not in DRIVERS, name
 
 
-def test_em_av_fd_is_ported():
-    """em_av_fd (Phase 12) now has a driver and solves WR90 at order 1:
+def test_em_av_fw_is_ported():
+    """em_av_fw (Phase 12) now has a driver and solves WR90 at order 1:
     WR90's two WavePort boundaries carry five modes each, so the TFE
     reduction yields a 10 x 10 S-parameter matrix instead of an error."""
-    result = run("WR90", argv=["+f", "1e10", "+formula", "em_av_fd", "+p", "1"])
+    result = run("WR90", argv=["+f", "1e10", "+formula", "em_av_fw", "+p", "1"])
     system = result.systems[0]
     assert system.S is not None
     assert system.S.shape == (10, 10)
@@ -151,5 +151,5 @@ def test_mesh_rejects_h_refinement():
 def test_plan_as_dict_is_json_ready():
     payload = plan_run("WR90", argv=["+f", "1e10"]).as_dict()
     assert payload["project"] == "WR90"
-    assert payload["assembly"] == "em_e_fd"
+    assert payload["assembly"] == "em_e_fw"
     assert payload["options"]["freq"] == 1e10

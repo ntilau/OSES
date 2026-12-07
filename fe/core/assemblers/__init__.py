@@ -11,21 +11,21 @@ The v0.1 C++ sources are frozen; the modules here are the replacement for them.
 
 from __future__ import annotations
 
-from .em_av_fd import AVSystem, assemble_em_av_fd
-from .em_e_fd import (
+from .em_av_fw import AVSystem, assemble_em_av_fw
+from .em_e_fw import (
     FDPort,
     FDSystem,
-    assemble_em_e_fd,
+    assemble_em_e_fw,
     compute_waveguide_modes,
 )
-from .em_e_fd_dd import assemble_em_e_fd_dd
-from .em_e_fd_eig import FDEigSystem, assemble_em_e_fd_eig
-from .em_e_fd_nl import assemble_em_e_fd_nl
+from .em_e_fw_dd import assemble_em_e_fw_dd
+from .em_e_fw_eig import FDEigSystem, assemble_em_e_fw_eig
+from .em_e_fw_nl import assemble_em_e_fw_nl
 from .em_v_qs import QSSystem, assemble_em_v_qs, assemble_em_v_qs_3d
 from .em_a_qs import AQSystem, assemble_em_a_qs, assemble_em_a_qs_3d
 from .em_e_tl_eig import TLEigSystem, assemble_em_e_tl_eig
-from .em_et_fd import ETSystem, WavePort, assemble_em_et_fd
-from .em_ez_fd import TMzSystem, WavePort, assemble_em_ez_fd
+from .em_et_fw import ETSystem, WavePort, assemble_em_et_fw
+from .em_ez_fw import TMzSystem, WavePort, assemble_em_ez_fw
 from .errors import NullRightHandSideError
 from .hdiv import (
     MixedPoissonSystem,
@@ -50,15 +50,15 @@ __all__ = [
     "WavePort",
     "assemble_em_a_qs",
     "assemble_em_a_qs_3d",
-    "assemble_em_av_fd",
-    "assemble_em_e_fd",
-    "assemble_em_e_fd_dd",
-    "assemble_em_e_fd_eig",
-    "assemble_em_e_fd_nl",
+    "assemble_em_av_fw",
+    "assemble_em_e_fw",
+    "assemble_em_e_fw_dd",
+    "assemble_em_e_fw_eig",
+    "assemble_em_e_fw_nl",
     "assemble_em_v_qs",
     "assemble_em_e_tl_eig",
-    "assemble_em_et_fd",
-    "assemble_em_ez_fd",
+    "assemble_em_et_fw",
+    "assemble_em_ez_fw",
     "assemble_mixed_poisson",
     "hdiv_boundary_dofs",
     "uniform_flux_dofs",

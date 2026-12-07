@@ -231,10 +231,10 @@ def test_positional_frequency_warns_and_is_honored():
 
 
 def test_explicit_formula_disables_file_formula():
-    options = parse_argv(["BilatFilter", "+formula", "em_e_fd"])
+    options = parse_argv(["BilatFilter", "+formula", "em_e_fw"])
     assert options.formula_explicit is True
-    assert options.assembly == "em_e_fd"
-    options2 = parse_argv(["BilatFilter", "+formula", "em_e_fd"])
+    assert options.assembly == "em_e_fw"
+    options2 = parse_argv(["BilatFilter", "+formula", "em_e_fw"])
     assert options2.formula_explicit is True
 
 
@@ -255,9 +255,9 @@ def test_matlab_flag():
 
 
 def test_normalize_helpers():
-    assert normalize_assembly("EM_EZ_FD") == "em_ez_fd"
-    assert normalize_assembly("em_e_fd_schur") == "em_e_fd_dd"
-    assert normalize_assembly("nonsense") == "em_e_fd"
+    assert normalize_assembly("EM_EZ_FW") == "em_ez_fw"
+    assert normalize_assembly("em_e_fw_schur") == "em_e_fw_dd"
+    assert normalize_assembly("nonsense") == "em_e_fw"
     assert normalize_solver("GMRES") == "gmres"
     assert normalize_solver("bogus") == "direct"
 

@@ -28,7 +28,7 @@ line in `configure` is stale).
 | Setup (venv + editable install) | `make setup`  (same as `./configure`) |
 | Run full test suite | `make test` (`pytest tests/ -v`) or `pytest -q` (CI equivalent) |
 | Run a single test | `pytest tests/test_drivers.py::test_matlab_mode_dumps_system_matrices -v` |
-| Run one test file | `pytest tests/test_em_et_fd.py -q` |
+| Run one test file | `pytest tests/test_em_et_fw.py -q` |
 | Lint | `ruff check fe tools tests mm po rfm setup.py` |
 | Run CLI (one frequency) | `python -m fe run WR90 +f 1e10 +poly +p 2` |
 | Legacy CLI spelling | `python -m fe WR90 1e10 +poly +p 2` |
@@ -59,10 +59,10 @@ touching it):**
 - **`fe/cli.py`** (`main()`) dispatches subcommands and parses `+flags` via
   `fe/core/options.py` (`parse_argv`, `Options`, `ASSEMBLY_TYPES`,
   `normalize_assembly`). Unknown formulation names silently fall back to
-  `em_e_fd`, matching the C++ behavior.
+  `em_e_fw`, matching the C++ behavior.
 - **`fe/api.py`** builds a `RunPlan` (`plan_run`), resolves the formulation
   (`effective_assembly`: explicit CLI flag wins, else the `.poly` `#Formula`
-  tag), validates (`_validate`: order 1–4; `em_ez_fd`/`em_et_fd` are 2D only;
+  tag), validates (`_validate`: order 1–4; `em_ez_fw`/`em_et_fw` are 2D only;
   `em_v_qs` requires `+f 0`), then `dispatch()` looks up `fe.api.DRIVERS`,
   populated lazily by `fe.drivers.install()`.
 - A formulation with no registered driver raises `NotPortedError`; a formulation
@@ -72,9 +72,9 @@ touching it):**
   the reference C++ `main.cpp` flow: read `.poly`, mesh, assemble, solve, post.
 - **Assemblers** (`fe/core/assemblers/`) each expose `assemble_*(mesh, freq,
   p_ord, ..., solve=True)` returning a system object. The system classes are:
-  `FDSystem` (`em_e_fd`, `em_e_fd_dd`, `em_e_fd_nl`), `AVSystem` (`em_av_fd`),
-  `TMzSystem` (`em_ez_fd`), `ETSystem` (`em_et_fd`), `TLEigSystem`
-  (`em_e_tl_eig`), `FDEigSystem` (`em_e_fd_eig`), `QSSystem` (`em_v_qs`),
+  `FDSystem` (`em_e_fw`, `em_e_fw_dd`, `em_e_fw_nl`), `AVSystem` (`em_av_fw`),
+  `transverse-MSystem` (`em_ez_fw`), `ETSystem` (`em_et_fw`), `TLEigSystem`
+  (`em_e_tl_eig`), `FDEigSystem` (`em_e_fw_eig`), `QSSystem` (`em_v_qs`),
   `AQSystem` (`em_a_qs`), `MixedPoissonSystem` (`em_dv_qs`). Reference kernels
   live in `shape`, `shape3d`, `shape_hdiv`, `quadrature`,
   `quadrature_tables3d`, `element_matrix`, `dof`.
@@ -84,26 +84,26 @@ For a 3D model it delegates to the waveport eigenmode path; for a 2D model it
 solves the cross-section eigenproblem.
 
 **Formulation map** (`fe/api.py` `FORMULATION_PHASE`):
-`em_ez_fd`=2, `em_e_fd`=6, `em_e_tl_eig`=7, `em_e_fd_eig`=7,
-`em_et_fd`=8, `em_e_fd_dd`=9, `em_e_fd_nl`=10, `em_v_qs`=11,
-`em_av_fd`=12, `em_dv_qs`=13, `em_a_qs`=14.
+`em_ez_fw`=2, `em_e_fw`=6, `em_e_tl_eig`=7, `em_e_fw_eig`=7,
+`em_et_fw`=8, `em_e_fw_dd`=9, `em_e_fw_nl`=10, `em_v_qs`=11,
+`em_av_fw`=12, `em_dv_qs`=13, `em_a_qs`=14.
 
-Registered drivers: `em_av_fd`, `em_ez_fd`, `em_e_fd`, `em_e_fd_dd`,
-`em_e_fd_eig`, `em_e_fd_nl`, `em_e_tl_eig`, `em_et_fd`, `em_v_qs`, `em_dv_qs`, `em_a_qs`.
-Note `em_e_fd_eig` is registered but absent from `ASSEMBLY_TYPES`, so it is
+Registered drivers: `em_av_fw`, `em_ez_fw`, `em_e_fw`, `em_e_fw_dd`,
+`em_e_fw_eig`, `em_e_fw_nl`, `em_e_tl_eig`, `em_et_fw`, `em_v_qs`, `em_dv_qs`, `em_a_qs`.
+Note `em_e_fw_eig` is registered but absent from `ASSEMBLY_TYPES`, so it is
 reachable programmatically (and by tests), not through `+formula`.
 
-**2D formulations.** `em_ez_fd` is scalar TMz Helmholtz; `em_et_fd` is the
+**2D formulations.** `em_ez_fw` is scalar transverse-M Helmholtz; `em_et_fw` is the
 transverse-E H(curl) solver using in-plane vector edge elements and TFE ports;
 `em_e_tl_eig` computes cross-section modes. `em_v_qs` uses nodal P1 triangles
 (polynomial order is ignored, matching the C++). `em_a_qs` solves the
 magnetostatic vector-potential Poisson equation `∇·∇A = J` with currents on
 conductors via `+cur <bnd> <I>`.
 
-**3D formulations.** `em_e_fd` is the verified E-field curl-curl path.
-`em_av_fd` is the A–V (H(curl) × H(grad)) gauge-projected formulation.
-`em_e_fd_eig` computes PEC cavity resonances from `S x = λ T x`.
-`em_e_fd_dd`/`em_e_fd_nl` add domain decomposition and Kerr harmonic balance.
+**3D formulations.** `em_e_fw` is the verified E-field curl-curl path.
+`em_av_fw` is the A–V (H(curl) × H(grad)) gauge-projected formulation.
+`em_e_fw_eig` computes PEC cavity resonances from `S x = λ T x`.
+`em_e_fw_dd`/`em_e_fw_nl` add domain decomposition and Kerr harmonic balance.
 `em_dv_qs` is a Python-only mixed Poisson extension (RT0×P0 / RT1×P1).
 
 **Solvers** (`fe/core/multigrid.py`): direct SuperLU is the default;

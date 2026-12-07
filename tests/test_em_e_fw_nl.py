@@ -1,11 +1,11 @@
-"""Tests for the ``em_e_fd_nl`` solver-policy forwarding."""
+"""Tests for the ``em_e_fw_nl`` solver-policy forwarding."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from fe.core.assemblers import assemble_em_e_fd_nl
+from fe.core.assemblers import assemble_em_e_fw_nl
 from fe.core.multigrid import SolverOptions
 
 INCIDENCE = dict(
@@ -17,14 +17,14 @@ INCIDENCE = dict(
 def test_kerr_zero_forwards_solver(box_mesh):
     """Without a nonlinear material the fallback forwards ``solver``.
 
-    The returned ``solver_stats`` come from ``em_e_fd``'s solve, so GMRES-MG
+    The returned ``solver_stats`` come from ``em_e_fw``'s solve, so GMRES-MG
     is visible and matches the direct field.
     """
-    direct = assemble_em_e_fd_nl(box_mesh, 10e9, 2, kerr=0.0, **INCIDENCE)
+    direct = assemble_em_e_fw_nl(box_mesh, 10e9, 2, kerr=0.0, **INCIDENCE)
     options = SolverOptions(
         method="gmres", preconditioner="mg", tol=1e-10, min_dof=0
     )
-    mg = assemble_em_e_fd_nl(
+    mg = assemble_em_e_fw_nl(
         box_mesh, 10e9, 2, kerr=0.0, solver=options, **INCIDENCE
     )
 
@@ -43,11 +43,11 @@ def test_kerr_fixed_point_forwards_solver(box_mesh):
     last iteration, and the MG and direct runs reach the same fixed point.
     """
     kwargs = dict(nl_mtrl_name="air", kerr=1e-3, relax=0.5, **INCIDENCE)
-    direct = assemble_em_e_fd_nl(box_mesh, 10e9, 2, **kwargs)
+    direct = assemble_em_e_fw_nl(box_mesh, 10e9, 2, **kwargs)
     options = SolverOptions(
         method="gmres", preconditioner="mg", tol=1e-10, min_dof=0
     )
-    mg = assemble_em_e_fd_nl(box_mesh, 10e9, 2, solver=options, **kwargs)
+    mg = assemble_em_e_fw_nl(box_mesh, 10e9, 2, solver=options, **kwargs)
 
     assert direct.solver_stats["method"] == "direct"
     assert mg.solver_stats["method"] == "gmres"

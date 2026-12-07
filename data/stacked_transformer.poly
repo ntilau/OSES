@@ -1,6 +1,6 @@
-#Formula EM_E_FD
+#Formula EM_E_FW
 # stacked_transformer.poly
-# SKY130 stacked transformer -> 3D EM_E_FD model
+# SKY130 stacked transformer -> 3D EM_E_FW model
 
 # Part 1 - node list
 2040 3 0 0

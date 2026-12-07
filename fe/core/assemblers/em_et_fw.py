@@ -1,15 +1,18 @@
-"""2D TMz scalar Helmholtz assembly with transfinite-element ports.
+"""2D transverse-E (in-plane) wave assembly with transfinite-element ports.
 
-Line-by-line port of ``cpp/src/assemble_em_ez_fd.cpp``.  The pipeline is:
+Line-by-line port of ``cpp/src/assemble_em_et_fw.cpp``.  The unknown is the
+in-plane electric field ``E = (Ex, Ey)`` discretised with H(curl) / Nedelec
+vector edge elements on 2D triangles.  The pipeline is:
 
 1. ``k0 = 2*pi*f/c0`` with the reference constants.
 2. Build the full 2D edge connectivity (see :mod:`fe.mesh.mesh2d`) and the
-   scalar DOF numbering (:mod:`fe.core.dof`).
+   vector DOF numbering (:mod:`fe.core.dof`).
 3. Assemble ``A = S - k0^2 T`` per triangle, with ``epsr``/``mur`` taken from
    the material whose ``#Solids`` line index equals the triangle's region
-   attribute.
-4. Collect the PEC Dirichlet DOFs: both endpoints of every ``PerfectE`` edge,
-   plus the ``p_ord-1`` edge-interior levels.
+   attribute.  ``S`` is the curl-curl matrix and ``T`` the vector mass matrix,
+   both from :func:`fe.core.element_matrix.element_matrices_2d_mixed`.
+4. Collect the PEC Dirichlet DOFs: every H(curl) edge DOF (all levels) on
+   ``PerfectE`` edges, since the tangential E vanishes there.
 5. For every ``WavePort`` boundary, build the 1D edge mass/stiffness matrices
    with Lagrange interpolation at ``p_ord+1`` Gauss-Legendre points, solve the
    generalized eigenproblem ``St x = lambda Tt x`` on the free port DOFs, sort
@@ -22,9 +25,9 @@ Line-by-line port of ``cpp/src/assemble_em_ez_fd.cpp``.  The pipeline is:
 Two intentional differences from the frozen reference:
 
 * ``legacy_edge_connectivity`` (default ``False``) selects the v0.1
-  ``build_2d_edge_connectivity`` bug that collapses edge DOFs and makes every
-  port S-matrix ``-I``.  The default is the corrected connectivity described
-  in :meth:`fe.mesh.mesh2d.Mesh2D.build_2d_edge_connectivity`.
+  ``build_2d_edge_connectivity`` bug that collapses edge DOFs.  The default is
+  the corrected connectivity described in
+  :meth:`fe.mesh.mesh2d.Mesh2D.build_2d_edge_connectivity`.
 * The linear solve uses ``scipy.sparse.linalg.splu`` instead of MUMPS.  Both
   are direct LU factorizations of the same matrix, so the solutions agree to
   round-off.
@@ -51,16 +54,15 @@ import scipy.sparse as sp
 import scipy.sparse.linalg
 
 from ...constants import C0, PI, Z0
-from ..dof import scalar_dof_count, scalar_dof_map
-from ..element_matrix import triangle_jacobian
+from ..dof import vector_dof_count, vector_dof_map
+from ..element_matrix import element_matrices_2d_mixed, triangle_jacobian
 from ..multigrid import SolverOptions, nested_level_indices, solve_linear_system
 from ..quadrature import quadrature_2d
-from ..shape import shape_2d
 
 __all__ = [
     "WavePort",
-    "TMzSystem",
-    "assemble_em_ez_fd",
+    "ETSystem",
+    "assemble_em_et_fw",
     "extract_solution_full",
     "GL_X",
     "GL_W",
@@ -131,8 +133,8 @@ class WavePort:
 
 
 @dataclass
-class TMzSystem:
-    """Everything the 2D TMz assembler produced."""
+class ETSystem:
+    """Everything the 2D transverse-E assembler produced."""
 
     mesh: object
     freq: float
@@ -158,11 +160,11 @@ class TMzSystem:
     solver_stats: Dict[str, object] = field(default_factory=dict)
 
 
-def extract_solution_full(system: TMzSystem) -> np.ndarray:
+def extract_solution_full(system: ETSystem) -> np.ndarray:
     """Expand the reduced TFE solution like ``solver::extract_solution_full``.
 
     The reduced vector holds ``n_modes`` port rows followed by the interior
-    rows listed in :attr:`TMzSystem.nonwave_ids`.  The reference's ``Sol_mat`` is
+    rows listed in :attr:`ETSystem.nonwave_ids`.  The reference's ``Sol_mat`` is
     ``(dof, n_cols)``; each wave port then adds its modal contribution with
     the ``sqrt(j k0 z0 power / beta)`` weight from ``solver.cpp``.
 
@@ -198,15 +200,69 @@ def extract_solution_full(system: TMzSystem) -> np.ndarray:
     return sol
 
 
-# ── element matrices ────────────────────────────────────────────────────────
+# ── edge DOF helpers ─────────────────────────────────────────────────────────
 
 
-#: Kept as a private alias for tests that exercise the element geometry.
-_triangle_jacobian = triangle_jacobian
+def _edge_level_offset(order: int, level: int, n_edges: int, n_faces: int) -> int:
+    """Global offset of H(curl) edge DOFs at refinement *level*.
+
+    Matches :func:`fe.core.dof.face_dof_map`'s H(curl) block for orders 1-4:
+
+    * order 1: level 0 → offset 0
+    * order 2: level 0 → 0, level 1 → n_edges
+    * order 3: level 0 → 0, level 1 → n_edges, level 2 → 2*n_edges + 2*n_faces
+    * order 4: level 0 → 0, level 1 → n_edges,
+               level 2 → 2*n_edges + 4*n_faces,
+               level 3 → 3*n_edges + 4*n_faces
+    """
+    order = int(order)
+    level = int(level)
+    if order == 1:
+        if level != 0:
+            raise ValueError(f"order 1 has only level 0, got level {level}")
+        return 0
+    if order == 2:
+        if level not in (0, 1):
+            raise ValueError(f"order 2 has levels 0-1, got level {level}")
+        return level * n_edges
+    if order == 3:
+        if level == 0:
+            return 0
+        if level == 1:
+            return n_edges
+        if level == 2:
+            return 2 * n_edges + 2 * n_faces
+        raise ValueError(f"order 3 has levels 0-2, got level {level}")
+    if order == 4:
+        if level == 0:
+            return 0
+        if level == 1:
+            return n_edges
+        if level == 2:
+            return 2 * n_edges + 4 * n_faces
+        if level == 3:
+            return 3 * n_edges + 4 * n_faces
+        raise ValueError(f"order 4 has levels 0-3, got level {level}")
+    raise ValueError(f"order {order} not implemented")
+
+
+def _edge_dof_at_level(
+    order: int, n_edges: int, n_faces: int, level: int, edge_id: int
+) -> int:
+    """Return the global H(curl) DOF number for *edge_id* at *level*."""
+    return _edge_level_offset(order, level, n_edges, n_faces) + int(edge_id)
+
+
+# ── element matrices ─────────────────────────────────────────────────────────
 
 
 def _assemble_volume(mesh, order: int, k0: float, total_dof: int) -> sp.csr_matrix:
-    """Assemble ``S - k0^2 T`` for the scalar Helmholtz operator."""
+    """Assemble ``S - k0^2 T`` for the vector H(curl) operator.
+
+    ``S`` is the curl-curl matrix and ``T`` the vector mass matrix, both from
+    :func:`fe.core.element_matrix.element_matrices_2d_mixed`, scaled by
+    ``1/mur`` and ``epsr`` respectively.
+    """
     points, weights = quadrature_2d(order + 1)
     nq = points.shape[0]
     k0sq = k0 * k0
@@ -222,27 +278,16 @@ def _assemble_volume(mesh, order: int, k0: float, total_dof: int) -> sp.csr_matr
         if 0.5 * det < 1e-30:
             continue
 
-        solid = mesh.material_for_face(face_id)
-        if solid is None:
-            epsr, mur = 1.0, 1.0
-        else:
-            epsr, mur = float(solid.epsr), float(solid.mur)
+        epsr, mur = mesh.material_properties(face_id)
         inv_mur = 1.0 / mur
 
-        shp = shape_2d(order, points, inv_j)
-        ns, dns = shp.Ns, shp.dNs
-        nld = ns.shape[1]
+        element = element_matrices_2d_mixed(order, geo)
+        se = element.St * inv_mur
+        te = element.Tt * epsr
 
-        se = np.zeros((nld, nld))
-        te = np.zeros((nld, nld))
-        for iq in range(nq):
-            w = weights[iq] * det
-            grad = dns[iq]
-            se += (grad @ grad.T) * (w * inv_mur)
-            te += np.outer(ns[iq], ns[iq]) * (w * epsr)
-
-        l2g = scalar_dof_map(mesh, order, face_id)
+        l2g = vector_dof_map(mesh, order, face_id)
         block = se - k0sq * te
+        nld = l2g.size
         rows.append(np.repeat(l2g, nld))
         cols.append(np.tile(l2g, nld))
         vals.append(block.ravel())
@@ -259,7 +304,7 @@ def _assemble_volume(mesh, order: int, k0: float, total_dof: int) -> sp.csr_matr
     return matrix
 
 
-# ── Dirichlet DOFs ──────────────────────────────────────────────────────────
+# ── Dirichlet DOFs ───────────────────────────────────────────────────────────
 
 
 def _bc_type_map(boundaries: Sequence) -> Dict[int, str]:
@@ -271,19 +316,27 @@ def _bc_type_map(boundaries: Sequence) -> Dict[int, str]:
 
 
 def _dirichlet_dofs(mesh, order: int, bc_types: Dict[int, str]) -> np.ndarray:
-    n_nodes = mesh.n_nodes
-    n_edges = mesh.n_edges
-    levels = order - 1 if order > 1 else 0
+    """PEC edge DOFs: every H(curl) edge DOF (all levels) on PerfectE edges.
 
+    Edge DOF at level ``L`` (0-based) uses the numbering from
+    :func:`face_dof_map`'s H(curl) block:
+
+    * level 0: ``edge_id``
+    * level 1: ``n_edges + edge_id``
+    * level 2: order-dependent offset + ``edge_id``
+    * level 3 (order 4 only): order-dependent offset + ``edge_id``
+    """
+    n_mesh_edges = mesh.n_edges
+    n_faces = mesh.n_faces
     dofs = set()
-    for edge_id in range(n_edges):
+    for edge_id in range(n_mesh_edges):
         marker = int(mesh.edge_labels[edge_id])
         if bc_types.get(marker) != "PerfectE":
             continue
-        dofs.add(int(mesh.edges[edge_id, 0]))
-        dofs.add(int(mesh.edges[edge_id, 1]))
-        for level in range(levels):
-            dofs.add(n_nodes + level * n_edges + edge_id)
+        for level in range(order):
+            dofs.add(
+                _edge_dof_at_level(order, n_mesh_edges, n_faces, level, edge_id)
+            )
     return np.array(sorted(dofs), dtype=np.int64)
 
 
@@ -291,22 +344,16 @@ def _dirichlet_dofs(mesh, order: int, bc_types: Dict[int, str]) -> np.ndarray:
 
 
 def _port_dofs(mesh, bc, order: int) -> List[int]:
-    """The ``pn`` list: port DOFs in first-touch order, no duplicates."""
-    n_nodes, n_edges = mesh.n_nodes, mesh.n_edges
-    levels = order - 1 if order > 1 else 0
+    """The ``pn`` list: port edge DOFs in first-touch order, no duplicates."""
+    n_edges = mesh.n_edges
+    n_faces = mesh.n_faces
     seen = set()
     ordered: List[int] = []
     for edge_id in range(n_edges):
         if int(mesh.edge_labels[edge_id]) != int(bc.label):
             continue
-        n0 = int(mesh.edges[edge_id, 0])
-        n1 = int(mesh.edges[edge_id, 1])
-        for node in (n0, n1):
-            if node not in seen:
-                seen.add(node)
-                ordered.append(node)
-        for level in range(levels):
-            dof = n_nodes + level * n_edges + edge_id
+        for level in range(order):
+            dof = _edge_dof_at_level(order, n_edges, n_faces, level, edge_id)
             if dof not in seen:
                 seen.add(dof)
                 ordered.append(dof)
@@ -335,8 +382,8 @@ def _lagrange_1d(ne: int, t: float):
 
 def _edge_mass_stiffness(mesh, bc, order: int, dofs: List[int]):
     """Build ``St`` and ``Tt`` on the port DOF list exactly as the reference does."""
-    n_nodes, n_edges = mesh.n_nodes, mesh.n_edges
-    levels = order - 1 if order > 1 else 0
+    n_edges = mesh.n_edges
+    n_faces = mesh.n_faces
     positions = {dof: i for i, dof in enumerate(dofs)}
     size = len(dofs)
     st = np.zeros((size, size))
@@ -345,15 +392,10 @@ def _edge_mass_stiffness(mesh, bc, order: int, dofs: List[int]):
     for edge_id in range(n_edges):
         if int(mesh.edge_labels[edge_id]) != int(bc.label):
             continue
-        n0 = int(mesh.edges[edge_id, 0])
-        n1 = int(mesh.edges[edge_id, 1])
-        dx = mesh.nodes[n1, 0] - mesh.nodes[n0, 0]
-        dy = mesh.nodes[n1, 1] - mesh.nodes[n0, 1]
-        length = float(np.hypot(dx, dy))
-
-        edge_dofs = [n0, n1]
-        for level in range(levels):
-            edge_dofs.append(n_nodes + level * n_edges + edge_id)
+        edge_dofs = [
+            _edge_dof_at_level(order, n_edges, n_faces, level, edge_id)
+            for level in range(order)
+        ]
         ne = len(edge_dofs)
 
         local = []
@@ -366,6 +408,12 @@ def _edge_mass_stiffness(mesh, bc, order: int, dofs: List[int]):
         if local is None:
             # The C++ silently skips an edge whose DOFs are not all on the port.
             continue
+
+        n0 = int(mesh.edges[edge_id, 0])
+        n1 = int(mesh.edges[edge_id, 1])
+        dx = mesh.nodes[n1, 0] - mesh.nodes[n0, 0]
+        dy = mesh.nodes[n1, 1] - mesh.nodes[n0, 1]
+        length = float(np.hypot(dx, dy))
 
         gx = GL_X[ne - 1]
         gw = GL_W[ne - 1]
@@ -449,7 +497,7 @@ def _port_modes(
 # ── driver ──────────────────────────────────────────────────────────────────
 
 
-def assemble_em_ez_fd(
+def assemble_em_et_fw(
     mesh,
     freq: float,
     order: int = 1,
@@ -458,8 +506,8 @@ def assemble_em_ez_fd(
     legacy_edge_connectivity: bool = False,
     solve: bool = True,
     solver: Optional[SolverOptions] = None,
-) -> TMzSystem:
-    """Assemble and (by default) solve the 2D TMz system.
+) -> ETSystem:
+    """Assemble and (by default) solve the 2D transverse-E system.
 
     Parameters
     ----------
@@ -476,10 +524,12 @@ def assemble_em_ez_fd(
         Reproduce the v0.1 unsorted-pair connectivity bug (default: corrected).
     solve : bool
         When ``False`` only the matrices and ports are built.
+    solver : SolverOptions | None
+        Solver configuration; defaults to direct SuperLU.
 
     Returns
     -------
-    TMzSystem
+    ETSystem
     """
     order = int(order)
     n_nodes, n_edges = mesh.n_nodes, mesh.n_edges
@@ -488,7 +538,7 @@ def assemble_em_ez_fd(
     n_edges = mesh.n_edges  # the connectivity call may have grown the edge list
 
     k0 = 2.0 * PI * float(freq) / C0
-    total_dof = scalar_dof_count(mesh, order)
+    total_dof = vector_dof_count(mesh, order)
     matrix = _assemble_volume(mesh, order, k0, total_dof)
 
     bc_types = _bc_type_map(mesh.boundaries)
@@ -500,7 +550,7 @@ def assemble_em_ez_fd(
 
     if not wave_port_boundaries:
         # No ports: the reference still eliminates the Dirichlet rows/columns.
-        result = TMzSystem(
+        result = ETSystem(
             mesh=mesh,
             freq=float(freq),
             order=order,
@@ -522,7 +572,7 @@ def assemble_em_ez_fd(
 
     n_modes = sum(port.n_modes for port in ports)
     if n_modes == 0:
-        result = TMzSystem(
+        result = ETSystem(
             mesh=mesh,
             freq=float(freq),
             order=order,
@@ -619,7 +669,7 @@ def assemble_em_ez_fd(
     for i in range(n_modes_used):
         rhs[i, i] = bx[i, i]
 
-    result = TMzSystem(
+    result = ETSystem(
         mesh=mesh,
         freq=float(freq),
         order=order,
@@ -638,7 +688,7 @@ def assemble_em_ez_fd(
     if solve:
         levels = nested_level_indices(
             mesh, order, np.asarray(n_none, dtype=np.int64),
-            kind="scalar", port_count=int(n_modes_used),
+            kind="vector", port_count=int(n_modes_used),
         )
         solution, result.solver_stats = solve_linear_system(
             system, rhs, levels=levels, is_spd=False, opts=solver,

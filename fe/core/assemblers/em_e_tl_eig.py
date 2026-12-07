@@ -1,6 +1,6 @@
 """2D transmission-line cross-section eigenmode analysis.
 
-The formulation is the same as the ``em_e_fd`` wave-port mode computation
+The formulation is the same as the ``em_e_fw`` wave-port mode computation
 (``assembler::compute_waveport_modes``): the scalar (H1) block is eliminated
 with the Zhu-Cangellaris Schur complement and the edge-only generalized
 pencil is solved
@@ -452,13 +452,13 @@ def assemble_em_e_tl_eig(
     if getattr(mesh, "n_tetras", 0) > 0:
         raise RuntimeError(
             "em_e_tl_eig requires a 2D cross-section mesh "
-            "(use +formula em_e_fd for 3D)"
+            "(use +formula em_e_fw for 3D)"
         )
     for bc in mesh.boundaries:
         if bc.type == "WavePort":
             raise RuntimeError(
                 "em_e_tl_eig does not support models with waveport boundaries; "
-                "use +formula em_ez_fd for driven 2D waveport simulation"
+                "use +formula em_ez_fw for driven 2D waveport simulation"
             )
 
     order = int(order)

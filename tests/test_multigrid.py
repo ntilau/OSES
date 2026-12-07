@@ -19,14 +19,14 @@ import scipy.sparse.linalg as spla
 from fe.core.assemblers import (
     assemble_em_v_qs,
     assemble_em_v_qs_3d,
-    assemble_em_ez_fd,
+    assemble_em_ez_fw,
 )
-from fe.core.assemblers.em_e_fd import (
+from fe.core.assemblers.em_e_fw import (
     _assemble_bulk,
     _full_symmetric,
-    assemble_em_e_fd,
+    assemble_em_e_fw,
 )
-from fe.core.assemblers.em_ez_fd import _assemble_volume
+from fe.core.assemblers.em_ez_fw import _assemble_volume
 from fe.core.dof import scalar_dof_count, vector_dof_count
 from fe.core.multigrid import (
     PMultigridPreconditioner,
@@ -664,11 +664,11 @@ def test_wr90_p2_multigrid_matches_direct() -> None:
     repo = Path(__file__).resolve().parents[1]
     mesh = mesh3d_from_poly(repo / "data" / "WR90.poly")
     mesh.build_topology()
-    direct = assemble_em_e_fd(mesh, 1e10, 2)
+    direct = assemble_em_e_fw(mesh, 1e10, 2)
     solver = SolverOptions(
         method="gmres", preconditioner="mg", tol=1e-9, min_dof=0
     )
-    iterative = assemble_em_e_fd(mesh, 1e10, 2, solver=solver)
+    iterative = assemble_em_e_fw(mesh, 1e10, 2, solver=solver)
     stats = iterative.solver_stats
     assert stats["preconditioner"] == "mg"
     assert stats["converged"] is True
@@ -677,16 +677,16 @@ def test_wr90_p2_multigrid_matches_direct() -> None:
 
 
 @pytest.mark.triangle
-def test_em_ez_fd_multigrid_matches_direct() -> None:
+def test_em_ez_fw_multigrid_matches_direct() -> None:
     from fe.mesh.mesh2d import mesh_from_poly
 
     repo = Path(__file__).resolve().parents[1]
     mesh = mesh_from_poly(repo / "data" / "BilatFilter.poly")
-    direct = assemble_em_ez_fd(mesh, 150e9, 2)
+    direct = assemble_em_ez_fw(mesh, 150e9, 2)
     solver = SolverOptions(
         method="gmres", preconditioner="mg", tol=1e-11, min_dof=0
     )
-    iterative = assemble_em_ez_fd(mesh, 150e9, 2, solver=solver)
+    iterative = assemble_em_ez_fw(mesh, 150e9, 2, solver=solver)
     assert iterative.solver_stats["preconditioner"] == "mg"
     assert iterative.solver_stats["converged"] is True
     scale = max(1.0, float(np.linalg.norm(direct.X)))

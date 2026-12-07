@@ -1,4 +1,4 @@
-"""Tests for the 3D H(curl) x H(grad) A-V assembler (:mod:`fe.core.assemblers.em_av_fd`)."""
+"""Tests for the 3D H(curl) x H(grad) A-V assembler (:mod:`fe.core.assemblers.em_av_fw`)."""
 
 from __future__ import annotations
 
@@ -7,14 +7,14 @@ import pytest
 
 from collections import Counter
 
-from fe.core.assemblers.em_av_fd import (
+from fe.core.assemblers.em_av_fw import (
     _assemble_bulk,
     _collect_pec,
     _discrete_gradient_local,
     _scalar_dof_count_3d,
     _vector_dof_count_3d,
 )
-from fe.core.assemblers import assemble_em_av_fd, assemble_em_e_fd
+from fe.core.assemblers import assemble_em_av_fw, assemble_em_e_fw
 from fe.core.multigrid import SolverOptions
 from fe.mesh.mesh3d import Mesh3D, mesh3d_from_poly
 from fe.mesh.poly_header import Boundary, Solid
@@ -96,9 +96,9 @@ def test_assemble_bulk_wr90_order1():
     assert np.count_nonzero(diag) > dofnum // 2
 
 
-def test_assemble_em_av_fd_raises_without_ports():
+def test_assemble_em_av_fw_raises_without_ports():
     """Without waveports or an incident wave, the assembler raises
-    Null Right Hand Side, same as em_e_fd.  WR90 carries WavePort
+    Null Right Hand Side, same as em_e_fw.  WR90 carries WavePort
     boundaries, so they are removed from the mesh to leave a PEC-only
     waveguide."""
     from fe.core.assemblers.errors import NullRightHandSideError
@@ -109,21 +109,21 @@ def test_assemble_em_av_fd_raises_without_ports():
         if bc.type not in ("WavePort", "LumpedPort")
     ]
     with pytest.raises(NullRightHandSideError):
-        assemble_em_av_fd(mesh, 1e10, 1)
+        assemble_em_av_fw(mesh, 1e10, 1)
 
 
-def test_assemble_em_av_fd_matrix_properties():
+def test_assemble_em_av_fw_matrix_properties():
     """The assembled matrix should be a valid complex sparse matrix."""
     from fe.core.assemblers.errors import NullRightHandSideError
     mesh = mesh3d_from_poly("data/WR90.poly")
     mesh.build_topology()
     try:
-        assemble_em_av_fd(mesh, 1e10, 1)
+        assemble_em_av_fw(mesh, 1e10, 1)
     except (NullRightHandSideError, ValueError):
         pass  # WR90 has wave ports; order 1 port may have too few dofs
 
     # Verify we can at least build the matrix by calling internals
-    from fe.core.assemblers.em_av_fd import _assemble_bulk, _collect_pec
+    from fe.core.assemblers.em_av_fw import _assemble_bulk, _collect_pec
     from fe.constants import C0, PI
     from fe.core.dof import scalar_dof_count, vector_dof_count
 
@@ -219,11 +219,11 @@ def test_incident_wave_multigrid_matches_direct():
         e_inc=(np.sqrt(3.0) / 2.0, 0.0, -0.5),
         k_inc=(0.5, 0.0, np.sqrt(3.0) / 2.0),
     )
-    direct = assemble_em_av_fd(mesh, 10e9, 2, **incidence)
+    direct = assemble_em_av_fw(mesh, 10e9, 2, **incidence)
     options = SolverOptions(
         method="gmres", preconditioner="mg", tol=1e-10, min_dof=0
     )
-    mg = assemble_em_av_fd(mesh, 10e9, 2, solver=options, **incidence)
+    mg = assemble_em_av_fw(mesh, 10e9, 2, solver=options, **incidence)
 
     assert direct.solver_stats["method"] == "direct"
     assert mg.solver_stats["method"] == "gmres"
@@ -238,8 +238,8 @@ def test_incident_wave_multigrid_matches_direct():
 
 
 @pytest.mark.tetgen
-def test_wr90_s_parameters_match_em_e_fd():
-    """``em_av_fd`` waveport S-parameters on WR90 match ``em_e_fd``.
+def test_wr90_s_parameters_match_em_e_fw():
+    """``em_av_fw`` waveport S-parameters on WR90 match ``em_e_fw``.
 
     WR90 at 10 GHz, order 1: TE10 propagates from WP1 to WP2 with |S[0,5]| ≈ 1,
     while every port reflects weakly (|S[i,i]| ≈ 0.027).  Both formulations use
@@ -249,8 +249,8 @@ def test_wr90_s_parameters_match_em_e_fd():
     mesh = mesh3d_from_poly("data/WR90.poly")
     mesh.build_topology()
 
-    r_av = assemble_em_av_fd(mesh, 10e9, 1, solve=True)
-    r_e = assemble_em_e_fd(mesh, 10e9, 1, solve=True)
+    r_av = assemble_em_av_fw(mesh, 10e9, 1, solve=True)
+    r_e = assemble_em_e_fw(mesh, 10e9, 1, solve=True)
 
     # TE10 transmission from WP1 (port 0, mode 0) to WP2 (port 1, mode 0).
     np.testing.assert_allclose(abs(r_av.S[0, 5]), 0.9996, rtol=1e-3, atol=1e-4)

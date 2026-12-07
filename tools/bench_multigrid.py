@@ -25,8 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from fe.core.assemblers import assemble_em_e_fd  # noqa: E402
-from fe.core.assemblers.em_e_fd import _full_symmetric  # noqa: E402
+from fe.core.assemblers import assemble_em_e_fw  # noqa: E402
+from fe.core.assemblers.em_e_fw import _full_symmetric  # noqa: E402
 from fe.core.multigrid import (  # noqa: E402
     SolverOptions,
     nested_level_indices,
@@ -42,7 +42,7 @@ def _sparams(solution, wpn: int, power: float) -> np.ndarray:
 
 def bench_order(mesh, model: str, freq: float, order: int, args) -> dict:
     started = time.perf_counter()
-    system = assemble_em_e_fd(mesh, freq, order, solve=False)
+    system = assemble_em_e_fw(mesh, freq, order, solve=False)
     assembly = time.perf_counter() - started
     matrix = _full_symmetric(system.A)
     wpn = int(system.wave_ports_num)

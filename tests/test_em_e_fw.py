@@ -1,4 +1,4 @@
-"""Tests for the 3D H(curl) assembler (:mod:`fe.core.assemblers.em_e_fd`).
+"""Tests for the 3D H(curl) assembler (:mod:`fe.core.assemblers.em_e_fw`).
 
 These pin the building blocks directly: the global-numbering rule used when
 collecting the upper triangle, and the port eigenpair selection.
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from fe.core.assemblers.em_e_fd import (
+from fe.core.assemblers.em_e_fw import (
     _port_eigenpairs,
     _upper_triplets,
 )

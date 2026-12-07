@@ -113,7 +113,7 @@ def _dumpmesh(out: List[str], mesh, assembly: str) -> None:
     for x, y, z in mesh.nodes:
         add(f"{_f32(x)} {_f32(y)} {_f32(z)}\n")
 
-    if assembly in ("em_ez_fd", "em_et_fd") and mesh.n_faces > 0:
+    if assembly in ("em_ez_fw", "em_et_fw") and mesh.n_faces > 0:
         faces = np.asarray(mesh.faces)
         n_faces = int(faces.shape[0])
         add(f"CELLS {n_faces} {4 * n_faces}\n")
@@ -135,7 +135,7 @@ def _dumpmesh(out: List[str], mesh, assembly: str) -> None:
 
 
 def _tmz_node_values(mesh, sol: np.ndarray) -> List[tuple]:
-    """The 2D ``em_ez_fd`` blocks: ``(count, NodeVal)`` in oracle order."""
+    """The 2D ``em_ez_fw`` blocks: ``(count, NodeVal)`` in oracle order."""
     n_nodes = mesh.n_nodes
     columns = int(sol.shape[1])
     blocks = []
@@ -159,7 +159,7 @@ def _tmz_node_values(mesh, sol: np.ndarray) -> List[tuple]:
 def _evaluate_hcurl(mesh, full: np.ndarray, order: int) -> np.ndarray:
     """Node-averaged H(curl) field for one solution column.
 
-    Reproduces the ``NodeVal`` loop shared by the 3D ``em_e_fd`` E and H
+    Reproduces the ``NodeVal`` loop shared by the 3D ``em_e_fw`` E and H
     branches, including ``*= sqrt(2)`` and the ``SumTimes`` division.
     """
     n_nodes = mesh.n_nodes
@@ -319,14 +319,14 @@ def write_field_vtk(
     """Write ``<field_name>_<freq>.vtk`` exactly like ``field::field``.
 
     *sol* is the full DOF solution, shaped ``(n_dof, n_columns)``: for 2D
-    ``em_ez_fd`` that is the expanded TFE solution
-    (:func:`fe.core.assemblers.em_ez_fd.extract_solution_full`); for 3D
-    ``em_e_fd`` it is :attr:`~fe.core.assemblers.em_e_fd.FDSystem.Sol`;
-    for 3D ``em_av_fd`` it is :attr:`~fe.core.assemblers.em_av_fd.AVSystem.Sol`
+    ``em_ez_fw`` that is the expanded TFE solution
+    (:func:`fe.core.assemblers.em_ez_fw.extract_solution_full`); for 3D
+    ``em_e_fw`` it is :attr:`~fe.core.assemblers.em_e_fw.FDSystem.Sol`;
+    for 3D ``em_av_fw`` it is :attr:`~fe.core.assemblers.em_av_fw.AVSystem.Sol`
     with *dofnum_s* giving the split between the scalar (V) and vector (A)
     parts.
     """
-    if assembly not in ("em_ez_fd", "em_e_fd", "em_v_qs", "em_av_fd", "em_et_fd"):
+    if assembly not in ("em_ez_fw", "em_e_fw", "em_v_qs", "em_av_fw", "em_et_fw"):
         raise NotImplementedError(
             f"field export for {assembly!r} is not ported yet"
         )
@@ -347,11 +347,11 @@ def write_field_vtk(
         out.extend(f"{_f32(_norm(row))}\n" for row in node_val)
         _append_efield(out, freq_text, node_val, 1, False)
         first = False
-    elif assembly == "em_ez_fd":
+    elif assembly == "em_ez_fw":
         for count, node_val in _tmz_node_values(mesh, sol):
             _append_efield(out, freq_text, node_val, count, first)
             first = False
-    elif assembly == "em_et_fd":
+    elif assembly == "em_et_fw":
         full = np.sum(sol, axis=1)
         _append_efield(
             out, freq_text, _evaluate_hcurl_2d(mesh, full, order), 0, first
@@ -365,7 +365,7 @@ def write_field_vtk(
                     out, freq_text, _evaluate_hcurl_2d(mesh, column, order), jj + 1, first
                 )
                 first = False
-    elif assembly == "em_av_fd":
+    elif assembly == "em_av_fw":
         # Split [V, A] solution: sol[:dofnum_s, :] is V, sol[dofnum_s:, :] is A.
         sol_v = sol[:dofnum_s, :]
         sol_a = sol[dofnum_s:, :]

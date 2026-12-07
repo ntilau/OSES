@@ -1,6 +1,6 @@
 """Shared reduced-pencil eigensolver used by the waveport and cross-section paths.
 
-Both ``em_e_fd``'s wave-port mode computation and ``em_e_tl_eig``'s 2D
+Both ``em_e_fw``'s wave-port mode computation and ``em_e_tl_eig``'s 2D
 cross-section eigenproblem solve the same reduced generalized pencil
 
 .. math::
@@ -387,7 +387,7 @@ def postprocess_modes(
     ``|mode_beta|`` instead of ascending cutoff.
 
     With *return_lambda*, the selected (and reordered) pencil eigenvalues
-    ``kc^2 - k0^2`` are appended to the tuple.  ``em_e_fd`` needs them because
+    ``kc^2 - k0^2`` are appended to the tuple.  ``em_e_fw`` needs them because
     the reference's TFE reduction uses ``ModeBeta = sqrt(lambda)`` -- the
     eigenvalue's principal square root -- rather than the physical propagation
     constant.

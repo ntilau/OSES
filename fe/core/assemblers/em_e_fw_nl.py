@@ -8,10 +8,10 @@ model::
 
 A fixed-point iteration with relaxation updates the Kerr-shifted
 permittivity until convergence, re-assembling and re-solving the
-:mod:`fe.core.assemblers.em_e_fd` system at each step.
+:mod:`fe.core.assemblers.em_e_fw` system at each step.
 
 With ``kerr == 0`` or no matching nonlinear material this reduces to a
-straight :func:`assemble_em_e_fd` solve.  With ``n_harm > 1`` the same
+straight :func:`assemble_em_e_fw` solve.  With ``n_harm > 1`` the same
 Kerr-shifted permittivity is applied to all harmonics (diagonal harmonic
 coupling, mirroring :mod:`fe.core.harmonic_balance`); the driver currently
 solves at the fundamental frequency only.
@@ -28,14 +28,14 @@ from ..dof import vector_dof_map
 from ..element_matrix import _DNS_REF_3D
 from ..multigrid import SolverOptions
 from ..shape3d import shape_3d
-from .em_e_fd import (
+from .em_e_fw import (
     FDPort,
     FDSystem,
-    assemble_em_e_fd,
+    assemble_em_e_fw,
     NullRightHandSideError,
 )
 
-__all__ = ["FDPort", "FDSystem", "assemble_em_e_fd_nl"]
+__all__ = ["FDPort", "FDSystem", "assemble_em_e_fw_nl"]
 
 #: Fixed-point iteration tolerance on the Kerr-shifted permittivity.
 _KERR_TOL = 1e-6
@@ -92,7 +92,7 @@ def _kerr_epsr(result, mesh, nl_label: int, base_epsr: float, kerr: float,
     return base_epsr + kerr * mean_E_sq
 
 
-def assemble_em_e_fd_nl(
+def assemble_em_e_fw_nl(
     mesh,
     freq: float,
     order: int = 2,
@@ -111,18 +111,18 @@ def assemble_em_e_fd_nl(
 
     Fixed-point iteration: at each step the Kerr-shifted permittivity
     ``epsr_base + kerr * |E|^2`` is assigned to the nonlinear material,
-    the :mod:`fe.core.assemblers.em_e_fd` system is assembled and solved,
+    the :mod:`fe.core.assemblers.em_e_fw` system is assembled and solved,
     and the field is recomputed.  Relaxation damps the update::
 
         epsr_new = (1 - relax) * epsr_old + relax * (epsr_base + kerr * |E|^2)
 
     With ``kerr == 0`` or no matching nonlinear material this falls back to
-    a plain :func:`assemble_em_e_fd` solve.  Every linear solve goes through
+    a plain :func:`assemble_em_e_fw` solve.  Every linear solve goes through
     the shared ``solver`` policy; ``result.solver_stats`` describes the last
     fixed-point iteration (per-iteration statistics are not retained).
 
     Returns an :class:`FDSystem` with the same fields as
-    :func:`assemble_em_e_fd`.
+    :func:`assemble_em_e_fw`.
     """
     order = int(order)
     freq = float(freq)
@@ -132,7 +132,7 @@ def assemble_em_e_fd_nl(
     nl_label = _find_nl_label(mesh, nl_mtrl_name)
 
     if nl_label is None or kerr == 0.0:
-        return assemble_em_e_fd(
+        return assemble_em_e_fw(
             mesh, freq, order, power=power, solve=solve,
             e_inc=e_inc, k_inc=k_inc, solver=solver,
         )
@@ -146,7 +146,7 @@ def assemble_em_e_fd_nl(
         # Temporarily assign the Kerr-shifted permittivity.
         solid.epsr = epsr_current
 
-        result = assemble_em_e_fd(
+        result = assemble_em_e_fw(
             mesh, freq, order, power=power, solve=solve,
             e_inc=e_inc, k_inc=k_inc, solver=solver,
         )
