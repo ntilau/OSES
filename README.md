@@ -2,9 +2,42 @@
 
 ElectroSoft is a Python prototyping framework for computational
 electromagnetics: a 2D/3D finite element solver based on the E-field
-formulation with H(curl) conforming elements. It supports S-parameter
-extraction, eigenmode analysis, electrostatics, incident plane waves, and
-far-field radiation patterns.
+formulation with H(curl) conforming edge elements. It assembles and solves
+finite-element problems from a `.poly` model, then exports Touchstone
+S-parameters, VTK field data, or radiation patterns.
+
+Solver formulations cover the full CEM workflow:
+
+* **3D frequency-domain EM** (`em_e_fw`): curl-curl E-field solve with
+  hierarchical H(curl) edge elements (orders 1–4) and transfinite-element
+  waveports — the default and verified path. Variants: domain decomposition
+  (`em_e_fw_dd`), Kerr nonlinear harmonic balance (`em_e_fw_nl`), PEC cavity
+  resonances (`em_e_fw_eig`).
+* **3D A–V formulation** (`em_av_fw`): H(curl) × H(grad) gauge-projected
+  magnetic-vector / electric-scalar potential solve.
+* **2D transverse-M** (`em_ez_fw`): scalar Helmholtz on Triangle triangulations.
+* **2D transverse-E** (`em_et_fw`): in-plane H(curl) edge elements with TFE ports.
+* **2D/3D cross-section eigenmodes** (`em_e_tl_eig`): TE/TM modes via dense,
+  ARPACK shift-invert, or multilevel Rayleigh–Ritz eigensolvers.
+* **Electrostatics** (`em_v_qs`): nodal P1 quasistatic solve with per-region
+  permittivity tensors (`+volt bnd V`).
+* **Magnetostatics** (`em_a_qs`): vector-potential Poisson `∇·∇A = J` with
+  entering currents on conductors (`+cur <bnd> <I>`).
+* **Mixed Poisson** (`em_dv_qs`): RT0×P0 / RT1×P1 H(div) × H(grad) solve.
+
+Additional capabilities:
+
+* **Incident plane wave excitation** — drive portless solves with `+Ex/+Ey/+Ez/+kx/+ky/+kz`.
+* **Far-field radiation patterns & RCS** — `+rad` exports far fields with sample counts.
+* **Touchstone S-parameters** — `.sNp` export via `+sparam`, plus MATLAB-mode matrix dumps (`+matlab`).
+* **Domain decomposition** — split 3D problems into N subdomains (`+dd N`).
+* **Nonlinear Kerr harmonic balance** — fixed-point iteration (`+nl H MAT KERR RELAX`).
+
+Three standalone AGPL-3.0 modules ship alongside `fe/` and bypass the FEM pipeline:
+
+* **`mm`** — modal matching for rectangular waveguide GSMs (BifurcationE/H, Riblet, Hildebrand benchmarks).
+* **`po`** — near-field → far-field Huygens/Kottler transformation, scalar and vector.
+* **`rfm`** — Touchstone I/O, Vector Fitting, pole-residue macromodels, passivity checking/enforcement.
 
 It is the Python port of the computational electromagnetics (CEM) codes from the
 ElectroSoft start-up.
