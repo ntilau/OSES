@@ -38,14 +38,14 @@ from .errors import NullRightHandSideError
 from ..shape3d import shape_3d
 
 __all__ = [
-    "AQSystem",
+    "EMASystem",
     "assemble_em_a_qs",
     "assemble_em_a_qs_3d",
 ]
 
 
 @dataclass
-class AQSystem:
+class EMASystem:
     """Everything the magnetostatic assembler produced."""
 
     mesh: object
@@ -190,7 +190,7 @@ def assemble_em_a_qs(
     solve: bool = True,
     solver: Optional[SolverOptions] = None,
     currents: Optional[Mapping[str, float]] = None,
-) -> AQSystem:
+) -> EMASystem:
     """Assemble (and by default solve) the 2D magnetostatic system.
 
     Nodal P1 triangles: one DOF per node (out-of-plane Az), stiffness
@@ -287,7 +287,7 @@ def assemble_em_a_qs(
         )
         phi = solution[:, 0]
 
-    return AQSystem(
+    return EMASystem(
         mesh=mesh,
         freq=float(freq),
         order=int(order),
@@ -310,7 +310,7 @@ def assemble_em_a_qs_3d(
     solve: bool = True,
     solver: Optional[SolverOptions] = None,
     currents: Optional[Mapping[str, float]] = None,
-) -> AQSystem:
+) -> EMASystem:
     """Assemble (and by default solve) the 3D magnetostatic system.
 
     Nodal P1 tetrahedra: three DOFs per node (Ax, Ay, Az), block-diagonal
@@ -429,7 +429,7 @@ def assemble_em_a_qs_3d(
         )
         phi = solution[:, 0]
 
-    return AQSystem(
+    return EMASystem(
         mesh=mesh,
         freq=float(freq),
         order=int(order),

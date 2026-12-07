@@ -51,7 +51,7 @@ from ..shape_hdiv import _VERTICES_2D, _VERTICES_3D
 from ..shape_hdiv import shape_hdiv_2d, shape_hdiv_3d
 
 __all__ = [
-    "MixedPoissonSystem",
+    "EMDVSystem",
     "assemble_mixed_poisson",
     "hdiv_boundary_dofs",
     "uniform_flux_dofs",
@@ -66,7 +66,7 @@ Flux = Union[None, float, np.ndarray]
 
 
 @dataclass
-class MixedPoissonSystem:
+class EMDVSystem:
     """Everything the mixed-Poisson assembler produced.
 
     ``boundary`` and ``free`` are the global H(div) DOF ids that were
@@ -499,7 +499,7 @@ def assemble_mixed_poisson(
     solve: bool = True,
     pin_pressure: bool = True,
     solver: Optional[SolverOptions] = None,
-) -> MixedPoissonSystem:
+) -> EMDVSystem:
     """Assemble (and by default solve) the mixed Poisson system.
 
     Parameters
@@ -538,7 +538,7 @@ def assemble_mixed_poisson(
 
     Returns
     -------
-    MixedPoissonSystem
+    EMDVSystem
     """
     order = int(order)
     if order not in (1, 2):
@@ -732,7 +732,7 @@ def assemble_mixed_poisson(
         u[free] = solution[: free.size]
         p = np.asarray(solution[free.size :], dtype=float)
 
-    return MixedPoissonSystem(
+    return EMDVSystem(
         mesh=mesh,
         order=order,
         n_hdiv=n_hdiv,

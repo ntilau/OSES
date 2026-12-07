@@ -61,7 +61,7 @@ from ..quadrature import quadrature_2d
 
 __all__ = [
     "WavePort",
-    "ETSystem",
+    "EMTESystem",
     "assemble_em_et_fw",
     "extract_solution_full",
     "GL_X",
@@ -133,7 +133,7 @@ class WavePort:
 
 
 @dataclass
-class ETSystem:
+class EMTESystem:
     """Everything the 2D transverse-E assembler produced."""
 
     mesh: object
@@ -160,11 +160,11 @@ class ETSystem:
     solver_stats: Dict[str, object] = field(default_factory=dict)
 
 
-def extract_solution_full(system: ETSystem) -> np.ndarray:
+def extract_solution_full(system: EMTESystem) -> np.ndarray:
     """Expand the reduced TFE solution like ``solver::extract_solution_full``.
 
     The reduced vector holds ``n_modes`` port rows followed by the interior
-    rows listed in :attr:`ETSystem.nonwave_ids`.  The reference's ``Sol_mat`` is
+    rows listed in :attr:`EMTESystem.nonwave_ids`.  The reference's ``Sol_mat`` is
     ``(dof, n_cols)``; each wave port then adds its modal contribution with
     the ``sqrt(j k0 z0 power / beta)`` weight from ``solver.cpp``.
 
@@ -506,7 +506,7 @@ def assemble_em_et_fw(
     legacy_edge_connectivity: bool = False,
     solve: bool = True,
     solver: Optional[SolverOptions] = None,
-) -> ETSystem:
+) -> EMTESystem:
     """Assemble and (by default) solve the 2D transverse-E system.
 
     Parameters
@@ -529,7 +529,7 @@ def assemble_em_et_fw(
 
     Returns
     -------
-    ETSystem
+    EMTESystem
     """
     order = int(order)
     n_nodes, n_edges = mesh.n_nodes, mesh.n_edges
@@ -550,7 +550,7 @@ def assemble_em_et_fw(
 
     if not wave_port_boundaries:
         # No ports: the reference still eliminates the Dirichlet rows/columns.
-        result = ETSystem(
+        result = EMTESystem(
             mesh=mesh,
             freq=float(freq),
             order=order,
@@ -572,7 +572,7 @@ def assemble_em_et_fw(
 
     n_modes = sum(port.n_modes for port in ports)
     if n_modes == 0:
-        result = ETSystem(
+        result = EMTESystem(
             mesh=mesh,
             freq=float(freq),
             order=order,
@@ -669,7 +669,7 @@ def assemble_em_et_fw(
     for i in range(n_modes_used):
         rhs[i, i] = bx[i, i]
 
-    result = ETSystem(
+    result = EMTESystem(
         mesh=mesh,
         freq=float(freq),
         order=order,

@@ -160,8 +160,8 @@ Both produce an `S` matrix via the same `(Sp - I)*sqrt(power)` definition, so S-
 
 ## Files referenced
 
-* `fe/core/assemblers/em_e_fw.py` — `assemble_em_e_fw`, `_port_modes`, `_reduce_and_solve`, `_extract_solution_full`, `FDSystem`, `FDPort`
-* `fe/core/assemblers/em_av_fw.py` — `assemble_em_av_fw`, `_port_modes_av`, `_reduce_and_solve`, `_extract_solution_full`, `AVSystem`, `AVPort`
+* `fe/core/assemblers/em_e_fw.py` — `assemble_em_e_fw`, `_port_modes`, `_reduce_and_solve`, `_extract_solution_full`, `EMESystem`, `FDPort`
+* `fe/core/assemblers/em_av_fw.py` — `assemble_em_av_fw`, `_port_modes_av`, `_reduce_and_solve`, `_extract_solution_full`, `EMAVSystem`, `AVPort`
 * `fe/core/assemblers/port_pencil.py` — `_port_reduced_pencil`, `solve_reduced_pencil`, `postprocess_modes`, `reference_mode_beta` (used by `em_e_fw` only)
 * `fe/core/element_matrix.py` — `element_matrices_3d`, `element_matrices_face` (shared S/T kernels and face operators)
 * `fe/drivers.py` — `run_em_e_fw` (~537), `run_em_av_fw` (~453), `install()` registers both

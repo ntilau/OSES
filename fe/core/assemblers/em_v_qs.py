@@ -37,14 +37,14 @@ from .errors import NullRightHandSideError
 from ..shape3d import shape_3d
 
 __all__ = [
-    "QSSystem",
+    "EMVSystem",
     "assemble_em_v_qs",
     "assemble_em_v_qs_3d",
 ]
 
 
 @dataclass
-class QSSystem:
+class EMVSystem:
     """Everything the 2D electrostatic assembler produced."""
 
     mesh: object
@@ -295,7 +295,7 @@ def assemble_em_v_qs(
     tensor_materials: Optional[Dict[int, np.ndarray]] = None,
     two_pass: bool = False,
     material_update: Optional[Callable[[Solid, float], float]] = None,
-) -> QSSystem:
+) -> EMVSystem:
     """Assemble (and by default solve) the 2D electrostatic system.
 
     Parameters
@@ -407,7 +407,7 @@ def assemble_em_v_qs(
     matrix1, b1, dirichlet1, phi1, stats1 = _run_pass(tensor_materials)
 
     if not two_pass:
-        return QSSystem(
+        return EMVSystem(
             mesh=mesh,
             freq=float(freq),
             order=int(order),
@@ -428,7 +428,7 @@ def assemble_em_v_qs(
     tensors2 = _update_tensors(mesh, e_mag_by_label, update)
     matrix2, b2, dirichlet2, phi2, stats2 = _run_pass(tensors2)
 
-    return QSSystem(
+    return EMVSystem(
         mesh=mesh,
         freq=float(freq),
         order=int(order),
@@ -458,7 +458,7 @@ def assemble_em_v_qs_3d(
     freq: float = 0.0,
     solve: bool = True,
     solver: Optional[SolverOptions] = None,
-) -> QSSystem:
+) -> EMVSystem:
     """Assemble (and by default solve) the 3D electrostatic system.
 
     Nodal P1 tetrahedra: one DOF per mesh node, stiffness
@@ -548,7 +548,7 @@ def assemble_em_v_qs_3d(
         )
         phi = solution[:, 0]
 
-    return QSSystem(
+    return EMVSystem(
         mesh=mesh,
         freq=float(freq),
         order=int(order),

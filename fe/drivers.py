@@ -30,21 +30,19 @@ from scipy.io import mmwrite
 
 from . import api
 from .core.assemblers import (
-    AQSystem,
-    AVSystem,
-    ETSystem,
-    FDSystem,
-    FDEigSystem,
-    MixedPoissonSystem,
-    TLEigSystem,
-    TMzSystem,
+    EMASystem,
+    EMAVSystem,
+    EMTESystem,
+    EMESystem,
+    EMEEigSystem,
+    EMDVSystem,
+    EMETLEigSystem,
+    EMTMSystem,
     assemble_em_a_qs,
     assemble_em_a_qs_3d,
     assemble_em_av_fw,
     assemble_em_e_fw,
-    assemble_em_e_fw_dd,
     assemble_em_e_fw_eig,
-    assemble_em_e_fw_nl,
     assemble_em_v_qs,
     assemble_em_v_qs_3d,
     assemble_em_e_tl_eig,
@@ -73,9 +71,7 @@ __all__ = [
     "run_em_a_qs",
     "run_em_av_fw",
     "run_em_e_fw",
-    "run_em_e_fw_dd",
     "run_em_e_fw_eig",
-    "run_em_e_fw_nl",
     "run_em_v_qs",
     "run_em_e_tl_eig",
     "run_em_et_fw",
@@ -180,7 +176,7 @@ class SolverResult:
     assembly: str
     frequencies: List[float] = field(default_factory=list)
     systems: List[
-        "TMzSystem | ETSystem | FDSystem | FDEigSystem | TLEigSystem | MixedPoissonSystem"
+        "EMTMSystem | EMTESystem | EMESystem | EMEEigSystem | EMETLEigSystem | EMDVSystem"
     ] = field(default_factory=list)
     sparam_files: List[Path] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
@@ -191,13 +187,13 @@ class SolverResult:
         if not self.systems:
             return 0
         system = self.systems[0]
-        if isinstance(system, FDSystem):
+        if isinstance(system, EMESystem):
             return int(system.wave_ports_num)
-        if isinstance(system, AVSystem):
+        if isinstance(system, EMAVSystem):
             return int(system.wave_ports_num)
-        if isinstance(system, ETSystem):
+        if isinstance(system, EMTESystem):
             return int(system.n_modes)
-        if isinstance(system, MixedPoissonSystem):
+        if isinstance(system, EMDVSystem):
             return 0
         return int(system.n_modes)
 
@@ -206,21 +202,21 @@ class SolverResult:
         if not self.systems:
             return 0
         system = self.systems[0]
-        if isinstance(system, FDSystem):
+        if isinstance(system, EMESystem):
             return int(system.dofnum)
-        if isinstance(system, AVSystem):
+        if isinstance(system, EMAVSystem):
             return int(system.dofnum)
-        if isinstance(system, ETSystem):
+        if isinstance(system, EMTESystem):
             return int(system.dof)
-        if isinstance(system, FDEigSystem):
+        if isinstance(system, EMEEigSystem):
             return int(system.dofnum)
-        if isinstance(system, MixedPoissonSystem):
+        if isinstance(system, EMDVSystem):
             return int(system.n_hdiv + system.n_pressure)
         return int(system.dof)
 
     @property
-    def eigen_systems(self) -> List[TLEigSystem | FDEigSystem]:
-        return [s for s in self.systems if isinstance(s, (TLEigSystem, FDEigSystem))]
+    def eigen_systems(self) -> List[EMETLEigSystem | EMEEigSystem]:
+        return [s for s in self.systems if isinstance(s, (EMETLEigSystem, EMEEigSystem))]
 
     def summary(self) -> str:
         lines = [
@@ -232,7 +228,7 @@ class SolverResult:
             f"{len(self.frequencies)} frequency(ies) (port eigenmodes only)",
         ]
         for system in self.systems:
-            if isinstance(system, MixedPoissonSystem):
+            if isinstance(system, EMDVSystem):
                 pair = "RT0 x P0" if system.order == 1 else "RT1 x P1"
                 lines.append(f"  mixed Poisson ({pair})")
                 lines.append(
@@ -251,7 +247,7 @@ class SolverResult:
                         f"{system.u.max():.6g}]"
                     )
                 continue
-            if isinstance(system, TLEigSystem):
+            if isinstance(system, EMETLEigSystem):
                 lines.append(f"  f = {system.freq:.8g} Hz")
                 lines.append(
                     f"  {system.n_modes} mode(s) from "
@@ -269,7 +265,7 @@ class SolverResult:
                         f"kc={kc:.6g}{flag}"
                     )
                 continue
-            if isinstance(system, FDEigSystem):
+            if isinstance(system, EMEEigSystem):
                 lines.append(f"  f = {system.freq:.8g} Hz")
                 lines.append(
                     f"  {system.n_modes} mode(s) from {system.free.size} free "
@@ -333,7 +329,7 @@ def _solve_system(
     freq: float,
     plan: api.RunPlan,
     solve: bool = True,
-) -> TMzSystem:
+) -> EMTMSystem:
     return assemble_em_ez_fw(
         mesh,
         freq,
@@ -349,7 +345,7 @@ def _solve_system_et(
     freq: float,
     plan: api.RunPlan,
     solve: bool = True,
-) -> ETSystem:
+) -> EMTESystem:
     return assemble_em_et_fw(
         mesh,
         freq,
@@ -701,188 +697,18 @@ def run_em_e_fw(plan: api.RunPlan, log=None) -> SolverResult:
             power=options.power,
             e_inc=options.E if options.einc else None,
             k_inc=options.k if options.einc else None,
+            n_dd=options.n_dd or 1,
+            preconditioner=options.dd_preconditioner or "gs",
+            n_harm=options.n_harm,
+            nl_mtrl_name=options.nl_mtrl_name,
+            kerr=options.kerr,
+            relax=options.relax,
             solve=not options.matlab,
             eig_tol=options.eig_tol,
             solver=solver_opts,
             log=log,
         )
         result.systems.append(system)
-        if options.matlab:
-            result.notes.extend(
-                f"wrote {path}" for path in _dump_matrices(plan, system, output_dir)
-            )
-            if log is not None:
-                log.frequency_total(time.perf_counter() - t_freq)
-            continue
-        t_save = time.perf_counter()
-        if log is not None:
-            log.saving_begin()
-        t_fields = time.perf_counter()
-        if options.field:
-            write_field_vtk(
-                mesh,
-                system.Sol,
-                freq,
-                output_dir / plan.project,
-                assembly=plan.assembly,
-                order=options.p_ord,
-            )
-        if options.rad:
-            write_radiation_vtk(
-                mesh,
-                system.Sol,
-                freq,
-                output_dir / plan.project,
-                order=options.p_ord,
-                n_theta=options.n_theta,
-                n_phi=options.n_phi,
-                e_inc=options.E if options.einc else None,
-            )
-        t_fields = time.perf_counter() - t_fields
-        t_sparams = time.perf_counter()
-        n_ports = int(system.wave_ports_num)
-        _write_sparams(result, plan, output_dir, freq, system, n_ports)
-        t_sparams = time.perf_counter() - t_sparams
-        if log is not None:
-            log.save_sparams(t_sparams)
-            log.save_fields(t_fields)
-            log.saving_total(time.perf_counter() - t_save)
-            log.frequency_total(time.perf_counter() - t_freq)
-
-    return result
-
-
-def run_em_e_fw_dd(plan: api.RunPlan, log=None) -> SolverResult:
-    """Driver for the 3D H(curl) curl-curl formulation with domain decomposition.
-
-    Like :func:`run_em_e_fw` but solves the reduced system via Schur-complement
-    domain decomposition, partitioning the mesh into *n_dd* subdomains and
-    iterating on the interface with Jacobi or Gauss-Seidel relaxation.
-    """
-    options = plan.options
-    result = _new_result(plan)
-    solver_opts = SolverOptions.from_options(options, spd=False)
-
-    if options.nl:
-        result.notes.append("+nl harmonic balance is not ported yet (Phase 10)")
-
-    t_mesh = time.perf_counter()
-    mesh = _mesh_for_plan(plan)
-    _log_mesh(log, mesh, time.perf_counter() - t_mesh)
-
-    if options.matlab:
-        output_dir = Path(plan.options.matlab_dir or plan.output_dir)
-        output_dir.mkdir(parents=True, exist_ok=True)
-    else:
-        output_dir = _prepare_output(plan, mesh)
-    for freq in result.frequencies:
-        if log is not None:
-            log.frequency(freq)
-            t_freq = time.perf_counter()
-        t_assemble = time.perf_counter()
-        system = assemble_em_e_fw_dd(
-            mesh,
-            freq,
-            options.p_ord,
-            power=options.power,
-            e_inc=options.E if options.einc else None,
-            k_inc=options.k if options.einc else None,
-            n_dd=options.n_dd or 1,
-            preconditioner=options.dd_preconditioner or "gs",
-            solve=not options.matlab,
-            solver=solver_opts,
-        )
-        result.systems.append(system)
-        if log is not None:
-            log.assembly_and_solve(time.perf_counter() - t_assemble)
-        if options.matlab:
-            result.notes.extend(
-                f"wrote {path}" for path in _dump_matrices(plan, system, output_dir)
-            )
-            if log is not None:
-                log.frequency_total(time.perf_counter() - t_freq)
-            continue
-        t_save = time.perf_counter()
-        if log is not None:
-            log.saving_begin()
-        t_fields = time.perf_counter()
-        if options.field:
-            write_field_vtk(
-                mesh,
-                system.Sol,
-                freq,
-                output_dir / plan.project,
-                assembly=plan.assembly,
-                order=options.p_ord,
-            )
-        if options.rad:
-            write_radiation_vtk(
-                mesh,
-                system.Sol,
-                freq,
-                output_dir / plan.project,
-                order=options.p_ord,
-                n_theta=options.n_theta,
-                n_phi=options.n_phi,
-                e_inc=options.E if options.einc else None,
-            )
-        t_fields = time.perf_counter() - t_fields
-        t_sparams = time.perf_counter()
-        n_ports = int(system.wave_ports_num)
-        _write_sparams(result, plan, output_dir, freq, system, n_ports)
-        t_sparams = time.perf_counter() - t_sparams
-        if log is not None:
-            log.save_sparams(t_sparams)
-            log.save_fields(t_fields)
-            log.saving_total(time.perf_counter() - t_save)
-            log.frequency_total(time.perf_counter() - t_freq)
-
-    return result
-
-
-def run_em_e_fw_nl(plan: api.RunPlan, log=None) -> SolverResult:
-    """Driver for the 3D H(curl) curl-curl formulation with Kerr nonlinearity.
-
-    Like :func:`run_em_e_fw` but solves the nonlinear system via fixed-point
-    iteration on the Kerr-shifted permittivity.  The ``+nl`` flag selects the
-    nonlinear material, number of harmonics, Kerr coefficient and relaxation
-    factor.
-    """
-    options = plan.options
-    result = _new_result(plan)
-    solver_opts = SolverOptions.from_options(options, spd=False)
-
-    t_mesh = time.perf_counter()
-    mesh = _mesh_for_plan(plan)
-    _log_mesh(log, mesh, time.perf_counter() - t_mesh)
-
-    if options.matlab:
-        output_dir = Path(plan.options.matlab_dir or plan.output_dir)
-        output_dir.mkdir(parents=True, exist_ok=True)
-    else:
-        output_dir = _prepare_output(plan, mesh)
-    for freq in result.frequencies:
-        if log is not None:
-            log.frequency(freq)
-            t_freq = time.perf_counter()
-        t_assemble = time.perf_counter()
-        system = assemble_em_e_fw_nl(
-            mesh,
-            freq,
-            options.p_ord,
-            power=options.power,
-            e_inc=options.E if options.einc else None,
-            k_inc=options.k if options.einc else None,
-            n_harm=options.n_harm,
-            nl_mtrl_name=options.nl_mtrl_name,
-            kerr=options.kerr,
-            relax=options.relax,
-            solve=not options.matlab,
-            solver=solver_opts,
-        )
-        result.systems.append(system)
-        if log is not None:
-            log.assembly_and_solve(time.perf_counter() - t_assemble)
         if options.matlab:
             result.notes.extend(
                 f"wrote {path}" for path in _dump_matrices(plan, system, output_dir)
@@ -1391,9 +1217,7 @@ def install() -> None:
     api.DRIVERS.setdefault("em_av_fw", run_em_av_fw)
     api.DRIVERS.setdefault("em_ez_fw", run_em_ez_fw)
     api.DRIVERS.setdefault("em_e_fw", run_em_e_fw)
-    api.DRIVERS.setdefault("em_e_fw_dd", run_em_e_fw_dd)
     api.DRIVERS.setdefault("em_e_fw_eig", run_em_e_fw_eig)
-    api.DRIVERS.setdefault("em_e_fw_nl", run_em_e_fw_nl)
     api.DRIVERS.setdefault("em_e_tl_eig", run_em_e_tl_eig)
     api.DRIVERS.setdefault("em_et_fw", run_em_et_fw)
     api.DRIVERS.setdefault("em_v_qs", run_em_v_qs)

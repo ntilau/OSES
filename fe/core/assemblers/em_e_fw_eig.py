@@ -36,7 +36,7 @@ from ..dof import face_dof_map, vector_dof_count, vector_dof_map
 from ..element_matrix import Material, element_matrices_3d
 from .errors import NullRightHandSideError
 
-__all__ = ["FDEigSystem", "assemble_em_e_fw_eig"]
+__all__ = ["EMEEigSystem", "assemble_em_e_fw_eig"]
 
 #: Eigenvalues below this (relative to the largest) are treated as static
 #: curl-free modes and discarded.
@@ -44,7 +44,7 @@ _STATIC_TOL = 1e-9
 
 
 @dataclass
-class FDEigSystem:
+class EMEEigSystem:
     """Everything the 3D domain eigenmode assembler produced."""
 
     mesh: object
@@ -199,7 +199,7 @@ def assemble_em_e_fw_eig(
     solver: str = "auto",
     eig_tol: float = 0.0,
     solve: bool = True,
-) -> FDEigSystem:
+) -> EMEEigSystem:
     """Assemble and (by default) solve the 3D domain eigenproblem.
 
     Parameters
@@ -243,7 +243,7 @@ def assemble_em_e_fw_eig(
     dirichlet = _dirichlet_vector_dofs(mesh, order)
     free = np.setdiff1d(np.arange(dofnum, dtype=np.int64), dirichlet)
 
-    system = FDEigSystem(
+    system = EMEEigSystem(
         mesh=mesh,
         freq=freq,
         order=order,

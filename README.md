@@ -10,9 +10,9 @@ Solver formulations cover the full CEM workflow:
 
 * **3D frequency-domain EM** (`em_e_fw`): curl-curl E-field solve with
   hierarchical H(curl) edge elements (orders 1–4) and transfinite-element
-  waveports — the default and verified path. Variants: domain decomposition
-  (`em_e_fw_dd`), Kerr nonlinear harmonic balance (`em_e_fw_nl`), PEC cavity
-  resonances (`em_e_fw_eig`).
+  waveports — the default and verified path. Capabilities: domain decomposition
+  (`+dd N`), Kerr nonlinear harmonic balance (`+nl H MAT KERR RELAX`). PEC cavity
+  resonances (`em_e_fw_eig`) is a separate eigenmode formulation.
 * **3D A–V formulation** (`em_av_fw`): H(curl) × H(grad) gauge-projected
   magnetic-vector / electric-scalar potential solve.
 * **2D transverse-M** (`em_ez_fw`): scalar Helmholtz on Triangle triangulations.
@@ -56,8 +56,9 @@ import → mesh → assemble → solve → export
 
 - **3D frequency-domain EM** (`em_e_fw`): curl-curl E-field solve with hierarchical
   H(curl) edge elements (orders 1–4) and transfinite-element waveports — the default
-  and verified path. Variants: domain decomposition (`em_e_fw_dd`), Kerr nonlinear
-  harmonic balance (`em_e_fw_nl`), PEC cavity resonances (`em_e_fw_eig`).
+  and verified path. Capabilities: domain decomposition (`+dd N`), Kerr nonlinear
+  harmonic balance (`+nl H MAT KERR RELAX`). PEC cavity resonances (`em_e_fw_eig`)
+  is a separate eigenmode formulation.
 - **3D A–V formulation** (`em_av_fw`): H(curl) × H(grad) gauge-projected magnetic
   vector-potential / electric-scalar-potential solve.
 - **2D transverse-M** (`em_ez_fw`): scalar Helmholtz on Triangle triangulations.
@@ -193,8 +194,6 @@ CLI flags (`+formula NAME`, `+em_e_fw`, ...) override the file tag.
 | `em_e_tl_eig` | 2D cross-section / 3D waveport eigenmodes |
 | `em_v_qs` | Electrostatic quasistatic, 2D/3D nodal P1 (`f = 0`, use `+volt bnd V`) |
 | `em_dv_qs` | Mixed H(div) × H(grad) Poisson (`+source F`, `+flux BND UX UY [UZ]`) |
-| `em_e_fw_dd` | 3D frequency-domain EM with domain decomposition (`+dd N`) |
-| `em_e_fw_nl` | 3D Kerr nonlinear harmonic balance (`+nl H MAT KERR RELAX`) |
 
 `em_dv_qs` is a Python-only extension: it assembles the mixed Poisson problem
 `div u = f` with RT0×P0 (`+p 1`) or RT1×P1 (`+p 2`) elements and prescribes the
@@ -234,8 +233,6 @@ programmatic and test use but is absent from `ASSEMBLY_TYPES`, so
 | `+em_v_qs` | — | Electrostatic quasistatic (2D/3D) |
 | `+em_a_qs` | — | Magnetostatic quasistatic (2D/3D), `+cur`/`+volt` data below |
 | `+em_dv_qs` | — | Mixed H(div) × H(grad) Poisson (source/flux data below) |
-| `+em_e_fw_dd` | — | 3D frequency-domain EM with domain decomposition |
-| `+em_e_fw_nl` | — | 3D Kerr nonlinear harmonic balance |
 | | **Frequency** | |
 | `+f FREQ` | — | Main frequency [Hz] (required; 0 = electrostatic) |
 | `+fs LF HF N` | — | Discrete frequency sweep over N points |

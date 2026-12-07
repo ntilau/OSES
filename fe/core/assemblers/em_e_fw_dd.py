@@ -28,7 +28,7 @@ from ..dof import vector_dof_count, vector_dof_map
 from ..multigrid import SolverOptions, nested_level_indices, solve_linear_system
 from .em_e_fw import (
     FDPort,
-    FDSystem,
+    EMESystem,
     _dirichlet,
     _extract_solution_full,
     _full_symmetric,
@@ -37,7 +37,7 @@ from .em_e_fw import (
 )
 from ..element_matrix import Material, element_matrices_3d
 
-__all__ = ["FDPort", "FDSystem", "assemble_em_e_fw_dd"]
+__all__ = ["FDPort", "EMESystem", "assemble_em_e_fw_dd"]
 
 #: DD iteration is considered converged below this relative change.
 _DD_TOL = 1e-8
@@ -273,7 +273,7 @@ def _jacobi_schur_step(subdomains: List[_Subdomain],
 
 
 def _solve_incident(
-    result: FDSystem, solver: Optional[SolverOptions]
+    result: EMESystem, solver: Optional[SolverOptions]
 ) -> Tuple[np.ndarray, Dict[str, object]]:
     """Solve the full incident-wave system with the shared solver policy.
 
@@ -302,7 +302,7 @@ def _solve_incident(
 
 
 def _solve_reduced(
-    result: FDSystem, solver: Optional[SolverOptions]
+    result: EMESystem, solver: Optional[SolverOptions]
 ) -> Tuple[np.ndarray, Dict[str, object]]:
     """Solve the TFE-reduced waveport system with the shared solver policy.
 
@@ -327,8 +327,8 @@ def _solve_reduced(
 
 
 def _finish_reduced(
-    result: FDSystem, solution: np.ndarray, power: float
-) -> FDSystem:
+    result: EMESystem, solution: np.ndarray, power: float
+) -> EMESystem:
     """Store the reduced solve and derive ``Sp``/``Sol``/``S``."""
     wpn = int(result.wave_ports_num)
     result.reduced_solution = solution
@@ -350,7 +350,7 @@ def assemble_em_e_fw_dd(
     n_dd: int = 1,
     preconditioner: str = "gs",
     solver: Optional[SolverOptions] = None,
-) -> FDSystem:
+) -> EMESystem:
     """Assemble and solve the 3D curl-curl system via domain decomposition.
 
     Builds the reduced system exactly as :func:`assemble_em_e_fw` does
@@ -366,7 +366,7 @@ def assemble_em_e_fw_dd(
     on nested H(curl) levels when requested); the internal per-subdomain
     factorisations stay direct.
 
-    Returns an :class:`FDSystem` with the same fields as
+    Returns an :class:`EMESystem` with the same fields as
     :func:`assemble_em_e_fw`, so callers can treat the two formulations
     identically downstream.
     """

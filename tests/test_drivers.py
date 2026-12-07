@@ -166,14 +166,17 @@ def test_run_em_e_fw_writes_a_ten_port_touchstone(tmp_path: Path) -> None:
 
 
 @pytest.mark.tetgen
-@pytest.mark.parametrize("assembly", ["em_e_fw_dd", "em_e_fw_nl"])
+@pytest.mark.parametrize("assembly,extra", [
+    ("em_e_fw", ["+dd", "2"]),
+    ("em_e_fw", []),
+])
 def test_dd_and_nl_drivers_forward_the_multigrid_option(
-    tmp_path: Path, assembly: str
+    tmp_path: Path, assembly: str, extra: list[str]
 ) -> None:
-    """``+mg`` reaches the shared solver policy through both drivers."""
+    """``+mg`` reaches the shared solver policy through em_e_fw (+dd capability)."""
     options = parse_argv(
         [str(REPO / "data" / "WR90.poly"), "+f", "1e10", "+p", "2",
-         "+formula", assembly, "+mg", "+mg_min_dof", "0"]
+         "+formula", assembly, "+mg", "+mg_min_dof", "0"] + extra
     )
     plan = api.plan_run(options=options, command="run")
     plan.output_dir = str(tmp_path)

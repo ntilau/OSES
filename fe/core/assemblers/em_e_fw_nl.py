@@ -30,12 +30,12 @@ from ..multigrid import SolverOptions
 from ..shape3d import shape_3d
 from .em_e_fw import (
     FDPort,
-    FDSystem,
+    EMESystem,
     assemble_em_e_fw,
     NullRightHandSideError,
 )
 
-__all__ = ["FDPort", "FDSystem", "assemble_em_e_fw_nl"]
+__all__ = ["FDPort", "EMESystem", "assemble_em_e_fw_nl"]
 
 #: Fixed-point iteration tolerance on the Kerr-shifted permittivity.
 _KERR_TOL = 1e-6
@@ -106,7 +106,7 @@ def assemble_em_e_fw_nl(
     kerr: float = 0.0,
     relax: float = 0.5,
     solver: Optional[SolverOptions] = None,
-) -> FDSystem:
+) -> EMESystem:
     """Assemble and solve the 3D curl-curl system with Kerr nonlinearity.
 
     Fixed-point iteration: at each step the Kerr-shifted permittivity
@@ -121,7 +121,7 @@ def assemble_em_e_fw_nl(
     the shared ``solver`` policy; ``result.solver_stats`` describes the last
     fixed-point iteration (per-iteration statistics are not retained).
 
-    Returns an :class:`FDSystem` with the same fields as
+    Returns an :class:`EMESystem` with the same fields as
     :func:`assemble_em_e_fw`.
     """
     order = int(order)

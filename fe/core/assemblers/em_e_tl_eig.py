@@ -20,7 +20,7 @@ ascending cutoff wavenumber and reported as
     \\alpha = \\operatorname{Im}\\sqrt{k_0^2 - k_c^2}, \\qquad
     k_c = \\sqrt{|k_0^2 - (\\beta + j\\alpha)^2|}.
 
-``TLEigSystem.mode_beta`` stores ``beta + 1j*alpha`` (the waveport
+``EMETLEigSystem.mode_beta`` stores ``beta + 1j*alpha`` (the waveport
 convention: real part is propagation, imaginary part attenuation).  The mode
 vectors are B-orthonormalized exactly as in the reference implementation
 
@@ -81,11 +81,11 @@ from .port_pencil import (
     solve_reduced_pencil,
 )
 
-__all__ = ["TLEigSystem", "assemble_em_e_tl_eig"]
+__all__ = ["EMETLEigSystem", "assemble_em_e_tl_eig"]
 
 
 @dataclass
-class TLEigSystem:
+class EMETLEigSystem:
     """Everything the cross-section eigenproblem produced at one frequency."""
 
     mesh: object
@@ -407,7 +407,7 @@ def assemble_em_e_tl_eig(
     prev_beta: Optional[np.ndarray] = None,
     use_t_block: Optional[bool] = None,
     t_block: Optional[bool] = None,
-) -> TLEigSystem:
+) -> EMETLEigSystem:
     """Assemble and (by default) solve the transmission-line eigenproblem.
 
     Parameters
@@ -495,7 +495,7 @@ def assemble_em_e_tl_eig(
     if shift is None:
         shift = -kk * maxepsr * maxmur
 
-    system = TLEigSystem(
+    system = EMETLEigSystem(
         mesh=mesh,
         freq=freq,
         order=order,

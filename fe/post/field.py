@@ -321,8 +321,8 @@ def write_field_vtk(
     *sol* is the full DOF solution, shaped ``(n_dof, n_columns)``: for 2D
     ``em_ez_fw`` that is the expanded TFE solution
     (:func:`fe.core.assemblers.em_ez_fw.extract_solution_full`); for 3D
-    ``em_e_fw`` it is :attr:`~fe.core.assemblers.em_e_fw.FDSystem.Sol`;
-    for 3D ``em_av_fw`` it is :attr:`~fe.core.assemblers.em_av_fw.AVSystem.Sol`
+    ``em_e_fw`` it is :attr:`~fe.core.assemblers.em_e_fw.EMESystem.Sol`;
+    for 3D ``em_av_fw`` it is :attr:`~fe.core.assemblers.em_av_fw.EMAVSystem.Sol`
     with *dofnum_s* giving the split between the scalar (V) and vector (A)
     parts.
     """

@@ -11,42 +11,42 @@ The v0.1 C++ sources are frozen; the modules here are the replacement for them.
 
 from __future__ import annotations
 
-from .em_av_fw import AVSystem, assemble_em_av_fw
+from .em_av_fw import EMAVSystem, assemble_em_av_fw
 from .em_e_fw import (
     FDPort,
-    FDSystem,
+    EMESystem,
     assemble_em_e_fw,
     compute_waveguide_modes,
 )
 from .em_e_fw_dd import assemble_em_e_fw_dd
-from .em_e_fw_eig import FDEigSystem, assemble_em_e_fw_eig
+from .em_e_fw_eig import EMEEigSystem, assemble_em_e_fw_eig
 from .em_e_fw_nl import assemble_em_e_fw_nl
-from .em_v_qs import QSSystem, assemble_em_v_qs, assemble_em_v_qs_3d
-from .em_a_qs import AQSystem, assemble_em_a_qs, assemble_em_a_qs_3d
-from .em_e_tl_eig import TLEigSystem, assemble_em_e_tl_eig
-from .em_et_fw import ETSystem, WavePort, assemble_em_et_fw
-from .em_ez_fw import TMzSystem, WavePort, assemble_em_ez_fw
+from .em_v_qs import EMVSystem, assemble_em_v_qs, assemble_em_v_qs_3d
+from .em_a_qs import EMASystem, assemble_em_a_qs, assemble_em_a_qs_3d
+from .em_e_tl_eig import EMETLEigSystem, assemble_em_e_tl_eig
+from .em_et_fw import EMTESystem, WavePort, assemble_em_et_fw
+from .em_ez_fw import EMTMSystem, WavePort, assemble_em_ez_fw
 from .errors import NullRightHandSideError
 from .hdiv import (
-    MixedPoissonSystem,
+    EMDVSystem,
     assemble_mixed_poisson,
     hdiv_boundary_dofs,
     uniform_flux_dofs,
 )
 
 __all__ = [
-    "AQSystem",
-    "AVSystem",
+    "EMASystem",
+    "EMAVSystem",
     "FDPort",
-    "FDSystem",
-    "FDEigSystem",
-    "MixedPoissonSystem",
+    "EMESystem",
+    "EMEEigSystem",
+    "EMDVSystem",
     "NullRightHandSideError",
     "compute_waveguide_modes",
-    "QSSystem",
-    "TLEigSystem",
-    "TMzSystem",
-    "ETSystem",
+    "EMVSystem",
+    "EMETLEigSystem",
+    "EMTMSystem",
+    "EMTESystem",
     "WavePort",
     "assemble_em_a_qs",
     "assemble_em_a_qs_3d",

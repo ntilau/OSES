@@ -23,8 +23,6 @@ from typing import Dict, List, Optional, Sequence
 ASSEMBLY_TYPES = (
     "em_av_fw",
     "em_e_fw",
-    "em_e_fw_dd",
-    "em_e_fw_nl",
     "em_v_qs",
     "em_et_fw",
     "em_a_qs",
@@ -37,10 +35,10 @@ SOLVER_TYPES = ("direct", "gmres")
 
 #: Alternate spellings accepted by ``+formula``.  C++ falls back to em_e_fw for
 #: anything unknown, so unknown names are accepted rather than rejected.
-_FORMULA_ALIASES = {
-    "em_e_fw_schur": "em_e_fw_dd",
-    "em_e_fw_dd_schur": "em_e_fw_dd",
-}
+#: Kept empty: DD/NL are capabilities of em_e_fw, not separate formulations,
+#: so em_e_fw_dd/em_e_fw_nl/em_e_fw_schur/em_e_fw_dd_schur all fall through
+#: to the default em_e_fw in normalize_assembly.
+_FORMULA_ALIASES: Dict[str, str] = {}
 
 class UsageError(ValueError):
     """Raised when a flag is missing a required value."""
@@ -139,8 +137,6 @@ class Options:
     poly_cmd: str = ""
     href_cmd: str = ""
     dd: bool = False
-    ddn: bool = False
-    dds: bool = False
     n_jor_gs: bool = True
     n_dd: int = 0
     nl: bool = False
@@ -278,10 +274,6 @@ def _apply_legacy(opt: Options) -> None:
         opt.rad = get_b("rad")
     if ov("dd"):
         opt.dd = get_b("dd")
-    if ov("ddn"):
-        opt.ddn = get_b("ddn")
-    if ov("dds"):
-        opt.dds = get_b("dds")
     if ov("matlab"):
         opt.matlab = get_b("matlab")
         if opt.matlab:
@@ -432,14 +424,10 @@ def parse_argv(argv: Sequence[str]) -> Options:
             opt.n_phi = cpp_stod(values[1])
             index += 3
             continue
-        if token in ("+dd", "+dds", "+ddn"):
-            values = _need(tokens, index + 1, 1, token)
+        if token == "+dd":
+            values = _need(tokens, index + 1, 1, "+dd")
             opt.n_dd = cpp_stoull(values[0])
-            if token == "+ddn":
-                opt.ddn = True
-            else:
-                opt.dds = True
-                opt.dd = True
+            opt.dd = True
             index += 2
             continue
         if token == "+einc":

@@ -131,7 +131,6 @@ def test_radiation_parameters():
 def test_domain_decomposition():
     options = parse_argv(["WR90", "+dd", "4"])
     assert options.dd is True
-    assert options.dds is True
     assert options.n_dd == 4
 
 
@@ -256,7 +255,12 @@ def test_matlab_flag():
 
 def test_normalize_helpers():
     assert normalize_assembly("EM_EZ_FW") == "em_ez_fw"
-    assert normalize_assembly("em_e_fw_schur") == "em_e_fw_dd"
+    # DD/NL are capabilities of em_e_fw, not separate formulations: old names
+    # fall through normalize_assembly's default to em_e_fw.
+    assert normalize_assembly("em_e_fw_schur") == "em_e_fw"
+    assert normalize_assembly("em_e_fw_dd_schur") == "em_e_fw"
+    assert normalize_assembly("em_e_fw_dd") == "em_e_fw"
+    assert normalize_assembly("em_e_fw_nl") == "em_e_fw"
     assert normalize_assembly("nonsense") == "em_e_fw"
     assert normalize_solver("GMRES") == "gmres"
     assert normalize_solver("bogus") == "direct"

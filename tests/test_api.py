@@ -84,9 +84,10 @@ def test_dry_run_returns_plan():
 
 
 def test_em_e_fw_nl_is_ported():
-    # em_e_fw_nl (Phase 10) now has a driver; without +nl options it falls
-    # back to the linear em_e_fw solve.
-    result = run("WR90", argv=["+f", "1e10", "+formula", "em_e_fw_nl", "+p", "2"])
+    # em_e_fw now carries the +nl Kerr capability; +formula em_e_fw_nl falls
+    # through to em_e_fw and +nl selects the nonlinear fixed-point solve.
+    result = run("WR90", argv=["+f", "1e10", "+formula", "em_e_fw",
+                               "+nl", "1", "air", "1e-10", "0.5", "+p", "2"])
     assert result.systems[0].S is not None
 
 
@@ -102,7 +103,8 @@ def test_ported_formulations_have_a_driver():
 
     Phases 2, 6, 7, 9, 10, 11, 12, 13 and 14 landed drivers.
     """
-    ported = {"em_av_fw", "em_ez_fw", "em_et_fw", "em_e_fw", "em_e_fw_dd", "em_e_fw_eig", "em_e_fw_nl", "em_e_tl_eig", "em_v_qs", "em_dv_qs", "em_a_qs"}
+    ported = {"em_av_fw", "em_ez_fw", "em_et_fw", "em_e_fw", "em_e_fw_eig",
+              "em_e_tl_eig", "em_v_qs", "em_dv_qs", "em_a_qs"}
     load_drivers()
     for name in FORMULATION_PHASE:
         if name in ported:

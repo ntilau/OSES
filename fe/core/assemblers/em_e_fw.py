@@ -83,7 +83,7 @@ from .port_pencil import (
     solve_reduced_pencil,
 )
 
-__all__ = ["FDPort", "FDSystem", "assemble_em_e_fw", "compute_waveguide_modes"]
+__all__ = ["FDPort", "EMESystem", "assemble_em_e_fw", "compute_waveguide_modes"]
 
 
 @dataclass
@@ -123,7 +123,7 @@ class FDPort:
 
 
 @dataclass
-class FDSystem:
+class EMESystem:
     """Everything the 3D ``em_e_fw`` assembler produced."""
 
     mesh: object
@@ -597,7 +597,16 @@ def assemble_em_e_fw(
     eig_tol: float = 0.0,
     solver: Optional[SolverOptions] = None,
     log=None,
-) -> FDSystem:
+    #: Domain decomposition: number of subdomains (``>1`` activates Schur-DD).
+    n_dd: int = 1,
+    preconditioner: str = "gs",
+    #: Kerr nonlinearity: harmonic count, nonlinear material name, Kerr coeff,
+    #: relaxation factor (``kerr != 0`` and a matching material activates NL).
+    n_harm: int = 1,
+    nl_mtrl_name: str = "",
+    kerr: float = 0.0,
+    relax: float = 0.5,
+) -> EMESystem:
     """Assemble and (by default) solve the 3D H(curl) curl-curl system.
 
     ``e_inc``/``k_inc`` are the ``+einc`` incident plane-wave parameters in
@@ -607,6 +616,19 @@ def assemble_em_e_fw(
 
     Wave-port eigenproblems are solved with shift-invert ARPACK; ``eig_tol``
     controls the ARPACK tolerance.
+
+    Capability flags (optional, passed through from the ``+dd``/``+nl`` CLI
+    flags)::
+
+        +dd N           domain decomposition into N subdomains (n_dd=N,
+                        preconditioner via +gs/+jc)
+        +nl H MAT K R   Kerr nonlinear harmonic balance: n_harm=H,
+                        nl_mtrl_name=MAT, kerr=K, relax=R
+
+    When ``kerr != 0`` and a matching nonlinear material exists, the Kerr
+    fixed-point loop takes precedence.  Otherwise ``n_dd > 1`` routes through
+    the Schur-complement domain-decomposition solve.  Otherwise the plain
+    ``em_e_fw`` solve runs.
 
     *log*, when given a :class:`fe.core.log.SolverLog`, receives the
     per-stage assembly and solver timings that make up the reference trace.
@@ -699,7 +721,7 @@ def assemble_em_e_fw(
     nonwave_ids = np.flatnonzero(doftoLeave)
     dofreal = int(nonwave_ids.size + wave_ports_num)
 
-    result = FDSystem(
+    result = EMESystem(
         mesh=mesh,
         freq=freq,
         order=order,
@@ -718,6 +740,25 @@ def assemble_em_e_fw(
         power=float(power),
     )
 
+    # Capability dispatch: DD and NL capabilities layered on top of em_e_fw.
+    if kerr != 0.0 and nl_mtrl_name:
+        from .em_e_fw_nl import assemble_em_e_fw_nl
+
+        return assemble_em_e_fw_nl(
+            mesh, freq, order, power=power, solve=solve,
+            e_inc=e_inc, k_inc=k_inc,
+            n_harm=n_harm, nl_mtrl_name=nl_mtrl_name, kerr=kerr, relax=relax,
+            solver=solver,
+        )
+    if n_dd > 1:
+        from .em_e_fw_dd import assemble_em_e_fw_dd
+
+        return assemble_em_e_fw_dd(
+            mesh, freq, order, power=power, solve=solve,
+            e_inc=e_inc, k_inc=k_inc,
+            n_dd=n_dd, preconditioner=preconditioner, solver=solver,
+        )
+
     if wave_ports_num > 0:
         return _reduce_and_solve(
             result, matrix, wave_ports_num, wave_ports_dofnum, dirdofv,
@@ -735,7 +776,7 @@ def assemble_em_e_fw(
 
 
 def _incident_solve(
-    result: FDSystem,
+    result: EMESystem,
     matrix: sp.csr_matrix,
     dirdofv: np.ndarray,
     e_inc: Sequence[float],
@@ -745,7 +786,7 @@ def _incident_solve(
     solver: Optional[SolverOptions] = None,
     log=None,
     t_assembly: float = 0.0,
-) -> FDSystem:
+) -> EMESystem:
     """``assemble_em_e_fw.cpp``'s ``else if(opt->einc)`` branch.
 
     ``kEinc`` is scaled by ``k0`` and ``polEinc`` by ``1/sqrt(2)``; every
@@ -817,7 +858,7 @@ def _incident_solve(
 
 
 def _reduce_and_solve(
-    result: FDSystem,
+    result: EMESystem,
     matrix: sp.csr_matrix,
     wave_ports_num: int,
     wave_ports_dofnum: int,
@@ -828,7 +869,7 @@ def _reduce_and_solve(
     solver: Optional[SolverOptions] = None,
     log=None,
     t_assembly: float = 0.0,
-) -> FDSystem:
+) -> EMESystem:
     """Build the TFE-reduced system, its right-hand side, and optionally solve."""
     t_finish = time.perf_counter()
     k0, power = result.k0, result.power
@@ -985,7 +1026,7 @@ def _reduce_and_solve(
     return result
 
 
-def _extract_solution_full(system: FDSystem, reduced: np.ndarray) -> np.ndarray:
+def _extract_solution_full(system: EMESystem, reduced: np.ndarray) -> np.ndarray:
     """``solver::extract_solution_full``: expand the reduced solution.
 
     ``reduced`` is the ``(wave_ports_num + Nonwave, wave_ports_num)`` solution

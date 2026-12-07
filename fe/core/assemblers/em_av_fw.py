@@ -77,7 +77,7 @@ from ..multigrid import SolverOptions, mixed_level_indices, solve_linear_system
 from .errors import NullRightHandSideError
 from .em_e_fw import _full_symmetric, _dense_to_sparse
 
-__all__ = ["AVSystem", "assemble_em_av_fw"]
+__all__ = ["EMAVSystem", "assemble_em_av_fw"]
 
 #: ``DBL_MIN``, the reference's starting value for ``maxepsr``/``maxmur``.
 _DBL_MIN = float.fromhex("0x0.0000000000001p-1022")
@@ -128,7 +128,7 @@ class AVPort:
 
 
 @dataclass
-class AVSystem:
+class EMAVSystem:
     """Everything the 3D ``em_av_fw`` assembler produced.
 
     The global DoF layout is ``[V, A]``: the first ``dofnum_s`` DoFs are the
@@ -787,7 +787,7 @@ def assemble_em_av_fw(
     shift: Optional[float] = None,
     n_modes: Optional[int] = None,
     solver: Optional[SolverOptions] = None,
-) -> AVSystem:
+) -> EMAVSystem:
     """Assemble and (by default) solve the 3D H(curl) x H(grad) A-V system.
 
     ``e_inc``/``k_inc`` are the incident plane-wave parameters.  As in
@@ -859,7 +859,7 @@ def assemble_em_av_fw(
     nonwave_ids = np.flatnonzero(doftoLeave)
     dofreal = int(nonwave_ids.size + wave_ports_num)
 
-    result = AVSystem(
+    result = EMAVSystem(
         mesh=mesh,
         freq=freq,
         order=order,
@@ -904,7 +904,7 @@ def assemble_em_av_fw(
 
 
 def _incident_solve(
-    result: AVSystem,
+    result: EMAVSystem,
     matrix: sp.csr_matrix,
     dofnum_s: int,
     dirdofs_s: np.ndarray,
@@ -914,7 +914,7 @@ def _incident_solve(
     *,
     solve: bool,
     solver: Optional[SolverOptions] = None,
-) -> AVSystem:
+) -> EMAVSystem:
     """Incident-plane-wave right-hand side on ``Radiation`` faces.
 
     Zeroes the Dirichlet rows and columns, sets their diagonal to one, and
@@ -1027,7 +1027,7 @@ def _incident_solve(
 
 
 def _reduce_and_solve(
-    result: AVSystem,
+    result: EMAVSystem,
     matrix: sp.csr_matrix,
     wave_ports_num: int,
     wave_ports_dofnum: int,
@@ -1039,7 +1039,7 @@ def _reduce_and_solve(
     constH_h_values: Optional[List[Tuple[int, float, float, float]]] = None,
     constH_normal_vecs: Optional[List[Tuple[int, float, float, float]]] = None,
     solver: Optional[SolverOptions] = None,
-) -> AVSystem:
+) -> EMAVSystem:
     """Build the TFE-reduced AV system, its right-hand side, and optionally solve.
 
     The reduced system has size ``(wave_ports_num + n_nonwave)`` where the
@@ -1229,7 +1229,7 @@ def _reduce_and_solve(
 
 
 def _extract_solution_full(
-    system: AVSystem, reduced: np.ndarray
+    system: EMAVSystem, reduced: np.ndarray
 ) -> np.ndarray:
     """``solver::extract_solution_full``: expand the reduced AV solution.
 

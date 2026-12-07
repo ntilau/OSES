@@ -124,7 +124,7 @@ Common flags:
   +f FREQ              frequency in Hz (0 selects electrostatics)
   +fs LF HF N          discrete frequency sweep
   +formula NAME        em_av_fw | em_e_fw | em_ez_fw | em_e_tl_eig | em_v_qs |
-                       em_e_fw_dd | em_e_fw_nl | em_a_qs | em_dv_qs
+                       em_a_qs | em_dv_qs
   +p N                 polynomial order (1-4)
   +h N                 uniform mesh refinement level
   +poly [CMD]          load .poly and mesh; CMD is passed to the mesher

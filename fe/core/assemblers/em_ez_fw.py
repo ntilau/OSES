@@ -59,7 +59,7 @@ from ..shape import shape_2d
 
 __all__ = [
     "WavePort",
-    "TMzSystem",
+    "EMTMSystem",
     "assemble_em_ez_fw",
     "extract_solution_full",
     "GL_X",
@@ -131,7 +131,7 @@ class WavePort:
 
 
 @dataclass
-class TMzSystem:
+class EMTMSystem:
     """Everything the 2D TMz assembler produced."""
 
     mesh: object
@@ -158,11 +158,11 @@ class TMzSystem:
     solver_stats: Dict[str, object] = field(default_factory=dict)
 
 
-def extract_solution_full(system: TMzSystem) -> np.ndarray:
+def extract_solution_full(system: EMTMSystem) -> np.ndarray:
     """Expand the reduced TFE solution like ``solver::extract_solution_full``.
 
     The reduced vector holds ``n_modes`` port rows followed by the interior
-    rows listed in :attr:`TMzSystem.nonwave_ids`.  The reference's ``Sol_mat`` is
+    rows listed in :attr:`EMTMSystem.nonwave_ids`.  The reference's ``Sol_mat`` is
     ``(dof, n_cols)``; each wave port then adds its modal contribution with
     the ``sqrt(j k0 z0 power / beta)`` weight from ``solver.cpp``.
 
@@ -458,7 +458,7 @@ def assemble_em_ez_fw(
     legacy_edge_connectivity: bool = False,
     solve: bool = True,
     solver: Optional[SolverOptions] = None,
-) -> TMzSystem:
+) -> EMTMSystem:
     """Assemble and (by default) solve the 2D TMz system.
 
     Parameters
@@ -479,7 +479,7 @@ def assemble_em_ez_fw(
 
     Returns
     -------
-    TMzSystem
+    EMTMSystem
     """
     order = int(order)
     n_nodes, n_edges = mesh.n_nodes, mesh.n_edges
@@ -500,7 +500,7 @@ def assemble_em_ez_fw(
 
     if not wave_port_boundaries:
         # No ports: the reference still eliminates the Dirichlet rows/columns.
-        result = TMzSystem(
+        result = EMTMSystem(
             mesh=mesh,
             freq=float(freq),
             order=order,
@@ -522,7 +522,7 @@ def assemble_em_ez_fw(
 
     n_modes = sum(port.n_modes for port in ports)
     if n_modes == 0:
-        result = TMzSystem(
+        result = EMTMSystem(
             mesh=mesh,
             freq=float(freq),
             order=order,
@@ -619,7 +619,7 @@ def assemble_em_ez_fw(
     for i in range(n_modes_used):
         rhs[i, i] = bx[i, i]
 
-    result = TMzSystem(
+    result = EMTMSystem(
         mesh=mesh,
         freq=float(freq),
         order=order,

@@ -88,8 +88,8 @@ def test_legacy_positional_frequency(capsys):
 
 
 def test_run_without_driver_reports_not_ported(capsys):
-    # Electrostatics has a driver since Phase 11; domain decomposition
-    # (Phase 9) is now ported via em_e_fw_dd.
+    # +formula em_e_fw_dd falls through to em_e_fw (DD is now a +dd capability,
+    # not a separate formulation).
     assert main(["run", "WR90", "+f", "1e10", "+formula", "em_e_fw_dd", "+p", "2"]) == EXIT_OK
 
 

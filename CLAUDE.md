@@ -72,10 +72,10 @@ touching it):**
   the reference C++ `main.cpp` flow: read `.poly`, mesh, assemble, solve, post.
 - **Assemblers** (`fe/core/assemblers/`) each expose `assemble_*(mesh, freq,
   p_ord, ..., solve=True)` returning a system object. The system classes are:
-  `FDSystem` (`em_e_fw`, `em_e_fw_dd`, `em_e_fw_nl`), `AVSystem` (`em_av_fw`),
-  `transverse-MSystem` (`em_ez_fw`), `ETSystem` (`em_et_fw`), `TLEigSystem`
-  (`em_e_tl_eig`), `FDEigSystem` (`em_e_fw_eig`), `QSSystem` (`em_v_qs`),
-  `AQSystem` (`em_a_qs`), `MixedPoissonSystem` (`em_dv_qs`). Reference kernels
+  `EMESystem` (`em_e_fw`), `EMAVSystem` (`em_av_fw`),
+  `EMTMSystem` (`em_ez_fw`), `EMTESystem` (`em_et_fw`), `EMETLEigSystem`
+  (`em_e_tl_eig`), `EMEEigSystem` (`em_e_fw_eig`), `EMVSystem` (`em_v_qs`),
+  `EMASystem` (`em_a_qs`), `EMDVSystem` (`em_dv_qs`). Reference kernels
   live in `shape`, `shape3d`, `shape_hdiv`, `quadrature`,
   `quadrature_tables3d`, `element_matrix`, `dof`.
 
@@ -85,11 +85,11 @@ solves the cross-section eigenproblem.
 
 **Formulation map** (`fe/api.py` `FORMULATION_PHASE`):
 `em_ez_fw`=2, `em_e_fw`=6, `em_e_tl_eig`=7, `em_e_fw_eig`=7,
-`em_et_fw`=8, `em_e_fw_dd`=9, `em_e_fw_nl`=10, `em_v_qs`=11,
+`em_et_fw`=8, `em_v_qs`=11,
 `em_av_fw`=12, `em_dv_qs`=13, `em_a_qs`=14.
 
-Registered drivers: `em_av_fw`, `em_ez_fw`, `em_e_fw`, `em_e_fw_dd`,
-`em_e_fw_eig`, `em_e_fw_nl`, `em_e_tl_eig`, `em_et_fw`, `em_v_qs`, `em_dv_qs`, `em_a_qs`.
+Registered drivers: `em_av_fw`, `em_ez_fw`, `em_e_fw`, `em_e_fw_eig`,
+`em_e_tl_eig`, `em_et_fw`, `em_v_qs`, `em_dv_qs`, `em_a_qs`.
 Note `em_e_fw_eig` is registered but absent from `ASSEMBLY_TYPES`, so it is
 reachable programmatically (and by tests), not through `+formula`.
 
@@ -100,11 +100,12 @@ transverse-E H(curl) solver using in-plane vector edge elements and TFE ports;
 magnetostatic vector-potential Poisson equation `∇·∇A = J` with currents on
 conductors via `+cur <bnd> <I>`.
 
-**3D formulations.** `em_e_fw` is the verified E-field curl-curl path.
-`em_av_fw` is the A–V (H(curl) × H(grad)) gauge-projected formulation.
-`em_e_fw_eig` computes PEC cavity resonances from `S x = λ T x`.
-`em_e_fw_dd`/`em_e_fw_nl` add domain decomposition and Kerr harmonic balance.
-`em_dv_qs` is a Python-only mixed Poisson extension (RT0×P0 / RT1×P1).
+**3D formulations.** `em_e_fw` is the verified E-field curl-curl path, with
+domain decomposition (`+dd N`) and Kerr nonlinear harmonic balance (`+nl H MAT
+KERR RELAX`) as capabilities. `em_av_fw` is the A–V (H(curl) × H(grad))
+gauge-projected formulation. `em_e_fw_eig` computes PEC cavity resonances from
+`S x = λ T x`. `em_dv_qs` is a Python-only mixed Poisson extension (RT0×P0 /
+RT1×P1).
 
 **Solvers** (`fe/core/multigrid.py`): direct SuperLU is the default;
 `+gmres` selects Jacobi-preconditioned GMRES and `+mg` selects a p-multigrid
@@ -131,8 +132,8 @@ and builds the shared libraries (`build/libtriangle.dylib`,
 `build/libtetgen.dylib`); `triangle`/`tetgen`-marked tests skip without
 them. `+poly_cmd` supplies only the variable middle of the mesher switch string:
 the driver prefixes `p` and appends `AfeQ` (2D) or `AfeeQ` (3D), so
-`+poly_cmd q` yields TetGen's `pqAfeeQ` and `+poly_cmd q34` yields Triangle's
-`pq34AfeQ`.
+`+poly_cmd q34` yields Triangle's `pq34AfeQ`. With no switches given, TetGen's
+default is `pqAeafeeQ`.
 
 **Bundled modules** (independent of the FEM pipeline, AGPL-3.0 licensed, core
 deps only): `mm` (modal matching), `po` (near-field → far-field Huygens/Kottler
@@ -166,3 +167,28 @@ post-processing when `options.matlab` is set.
 skipped unless the matching shared library is available (see
 `tests/conftest.py`). Mesh caches (`*.npz`) and generated output are
 gitignored. The suite currently collects ~720 tests.
+
+## Python API
+
+The `fe` package exposes a programmatic API in `fe.api` — import from there,
+not from top-level `fe` (which only re-exports `constants`, `core`, `mesh`,
+`post`):
+
+```python
+from fe.api import run, sweep, plan_run, dispatch, load_model, info, mesh
+```
+
+| Function | Purpose |
+|----------|---------|
+| `run(project, options=None, argv=None, dry_run=False, data=None)` | Plan and execute one solver run; returns the `RunPlan` on `dry_run=True` |
+| `sweep(project, options=None, argv=None, dry_run=False, data=None)` | Plan a frequency sweep (`+fs LF HF N`) |
+| `plan_run(project, options=None, argv=None, command="run", data=None)` | Resolve a model and options into a `RunPlan` without solving |
+| `dispatch(plan, log=None)` | Execute a `RunPlan` with its registered driver |
+| `load_model(name, data=None)` | Resolve and read a model's metadata (`.poly`, `.tet`, `.hfss`) |
+| `info(name, data=None)` | Return metadata for one model |
+| `mesh(project, options=None, argv=None, data=None, out_dir=None, write=True, dry_run=False)` | Mesh a model from its `.poly` file |
+
+The `Options` dataclass lives in `fe.core.options` and is built from `argv` via
+`parse_argv`. Unknown formulation names silently fall back to `em_e_fw`,
+matching the C++ behavior. A formulation with no registered driver raises
+`NotPortedError`.

@@ -28,8 +28,6 @@ FORMULATION_PHASE = {
     "em_e_fw": 6,
     "em_e_fw_eig": 7,
     "em_e_tl_eig": 7,
-    "em_e_fw_dd": 9,
-    "em_e_fw_nl": 10,
     "em_v_qs": 11,
     "em_et_fw": 8,
     "em_dv_qs": 13,
