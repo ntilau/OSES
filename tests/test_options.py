@@ -134,6 +134,15 @@ def test_domain_decomposition():
     assert options.n_dd == 4
 
 
+def test_domain_decomposition_krylov_flags():
+    """``+ddjc``/``+ddgs`` select the Robin-preconditioned-GMRES path."""
+    assert parse_argv(["WR90", "+dd", "2", "+ddjc"]).dd_preconditioner == "dd_jacobi"
+    assert parse_argv(["WR90", "+dd", "2", "+ddgs"]).dd_preconditioner == "dd_gs"
+    # The existing Schur-relaxation flags are unchanged.
+    assert parse_argv(["WR90", "+gs"]).dd_preconditioner == "gs"
+    assert parse_argv(["WR90", "+jc"]).dd_preconditioner == "jacobi"
+
+
 def test_incident_wave_comma_and_token_forms():
     comma = parse_argv(["WR90", "+einc", "1,0,0,0,0,1"])
     tokens = parse_argv(["WR90", "+einc", "1", "0", "0", "0", "0", "1"])

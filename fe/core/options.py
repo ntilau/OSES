@@ -161,7 +161,10 @@ class Options:
     n_modes: int = 0
     nl_mtrl_name: str = ""
     kerr: float = 0.0
-    dd_preconditioner: str = "gs"
+    #: DD solve mode.  Default is the Robin-TC preconditioned GMRES
+    #: (block-Jacobi); ``+gs``/``+jc`` switch to the direct Schur path, while
+    #: ``+ddjc``/``+ddgs`` pick the Robin block-Jacobi / block-Gauss-Seidel.
+    dd_preconditioner: str = "dd_jacobi"
     #: ``em_dv_qs``: constant source density ``f`` in ``div u = f``.
     source: float = 0.0
     #: ``em_dv_qs``: boundary name -> uniform flux vector ``(ux, uy[, uz])``.
@@ -508,6 +511,12 @@ def parse_argv(argv: Sequence[str]) -> Options:
         if token in ("+gs", "+jc"):
             opt.dd_preconditioner = "gs" if token == "+gs" else "jacobi"
             opt.n_jor_gs = token == "+gs"
+            index += 1
+            continue
+        if token in ("+ddjc", "+ddgs"):
+            # DD preconditioner: block-Jacobi / block-Gauss-Seidel on
+            # Robin-regularised subdomain blocks, solved with GMRES.
+            opt.dd_preconditioner = "dd_jacobi" if token == "+ddjc" else "dd_gs"
             index += 1
             continue
         if token in ("+tfe", "-tfe", "+sparam", "-sparam", "+ortho", "-ortho"):

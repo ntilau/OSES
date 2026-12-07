@@ -1,17 +1,22 @@
 """3D H(curl) curl-curl assembly with Schur-complement domain decomposition.
 
-Partitions a 3D tetrahedral mesh into *n_dd* subdomains, builds the
-curl-curl system via the same pipeline as :mod:`fe.core.assemblers.em_e_fw`,
-and solves the reduced system by eliminating each subdomain's interior DOFs
-through its local Schur complement, then solving the coupled interface
-problem iteratively (Jacobi or Gauss-Seidel) and back-substituting.
+Partitions a 3D tetrahedral mesh into *n_dd* non-overlapping subdomains,
+builds the curl-curl system via the same pipeline as
+:mod:`fe.core.assemblers.em_e_fw`, and solves the TFE-reduced system by
+eliminating each subdomain's interior DOFs through its local Schur
+complement.  The coupled port+interface Schur system is solved directly
+(with SuperLU) or iteratively (Jacobi / Gauss-Seidel with direct fallback),
+and interior DOFs are back-substituted.
 
 With ``n_dd == 1`` this reduces to a direct solve of the same reduced
 system that :func:`assemble_em_e_fw` builds.
 
-Because the v0.1 C++ binary aborts for this formulation at every input
-tried, there is no oracle to match bit-for-bit; the implementation is a
-self-consistent DD port of the same underlying operator.
+Two solve modes are available: non-overlapping Schur-complement
+(substructuring) domain decomposition, which is exact and matches
+:func:`assemble_em_e_fw` to solver tolerance; and a preconditioned-Krylov
+path: GMRES on the exact reduced operator, preconditioned by block-Jacobi /
+block-Gauss-Seidel sweeps over subdomain blocks regularised by first-order
+Robin transmission conditions (``alpha = -j*k0``).
 """
 
 from __future__ import annotations
@@ -22,22 +27,19 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg
+import scipy.sparse.linalg as spla
 
-from ...constants import C0, PI, Z0
-from ..dof import vector_dof_count, vector_dof_map
+from ..dof import face_dof_map, vector_dof_map
 from ..multigrid import SolverOptions, nested_level_indices, solve_linear_system
 from .em_e_fw import (
-    FDPort,
     EMESystem,
-    _dirichlet,
     _extract_solution_full,
     _full_symmetric,
     assemble_em_e_fw,
-    NullRightHandSideError,
 )
-from ..element_matrix import Material, element_matrices_3d
+from ..element_matrix import Material, element_matrices_3d, element_matrices_face
 
-__all__ = ["FDPort", "EMESystem", "assemble_em_e_fw_dd"]
+__all__ = ["EMESystem", "assemble_em_e_fw_dd"]
 
 #: DD iteration is considered converged below this relative change.
 _DD_TOL = 1e-8
@@ -53,19 +55,13 @@ class _Subdomain:
     """Global tet ids belonging to this subdomain."""
 
     interior_dofs: np.ndarray
-    """Global vector DOF numbers interior to this subdomain."""
+    """Global vector DOF numbers interior to this subdomain (incl. Dirichlet)."""
 
     interface_dofs: np.ndarray
     """Global vector DOF numbers on this subdomain's interface."""
 
-    A_ii: sp.csr_matrix
-    """Interior-interior block (factorised for the solve)."""
-
-    A_ib: sp.csr_matrix
-    """Interior-interface coupling block."""
-
     lu: Optional[object] = None
-    """LU factorisation of ``A_ii`` (built on first use)."""
+    """LU factorisation of the free interior-interior block (built on first use)."""
 
 
 def _partition_tets(mesh, n_dd: int) -> np.ndarray:
@@ -134,49 +130,132 @@ def _assemble_subdomain_matrix(mesh, tet_ids: np.ndarray, order: int, k0: float,
     return _dense_to_sparse(parts, dofnum)
 
 
-def _add_subdomain_radiation(mesh, matrix: sp.csr_matrix, order: int, k0: float,
-                             dofnum: int) -> sp.csr_matrix:
-    """Add radiation ABC on boundary faces adjacent to this subdomain's tets."""
-    from .em_e_fw import _add_radiation
-    return _add_radiation(mesh, matrix, order, k0, 0.0, dofnum)
-
-
 def _classify_dofs(mesh, order: int, tet_sub: np.ndarray, n_dd: int,
                    dofnum: int) -> Tuple[np.ndarray, List[np.ndarray], List[np.ndarray]]:
     """Classify each vector DOF as interior or interface per subdomain.
 
     An edge DOF is *interface* when its edge is shared by tets from more
-    than one subdomain.  Returns a boolean mask plus per-subdomain lists
-    of interior and interface DOF numbers.
+    than one subdomain.  A face DOF (order >= 2) is *interface* when its
+    face is adjacent to tets from more than one subdomain.  Boundary faces
+    (one adjacent tet) are interior to that tet's subdomain.
+
+    Returns a boolean mask plus per-subdomain lists of interior and
+    interface DOF numbers.
     """
     _ensure_topology(mesh)
 
+    n_edges = mesh.n_edges
+    n_faces = mesh.n_faces
+
+    is_interface = np.zeros(dofnum, dtype=bool)
+
+    # ── Edge DOFs ──────────────────────────────────────────────────
+    # An edge DOF is interface when its edge is shared by tets from more
+    # than one subdomain.
     edge_subs: Dict[int, set] = {}
     for tet_id in range(mesh.n_tetras):
         sid = int(tet_sub[tet_id])
         for edge_id in mesh.tet_edges[tet_id]:
             edge_subs.setdefault(int(edge_id), set()).add(sid)
 
-    is_interface = np.zeros(dofnum, dtype=bool)
-    for edge_id, subs in edge_subs.items():
-        if len(subs) > 1:
-            n_edges = mesh.n_edges
-            for layer in range(order):
-                dof = edge_id + layer * n_edges
-                if dof < dofnum:
-                    is_interface[dof] = True
+    # Edge DOF offsets per layer, matching _vector_dof_map_tet's layout.
+    if order == 1:
+        edge_offsets = (0,)
+    elif order == 2:
+        edge_offsets = (0, n_edges)
+    elif order == 3:
+        edge_offsets = (0, n_edges, 2 * n_edges + 2 * n_faces)
+    elif order == 4:
+        edge_offsets = (0, n_edges, 2 * n_edges + 4 * n_faces,
+                        3 * n_edges + 4 * n_faces)
+    else:
+        edge_offsets = tuple(layer * n_edges for layer in range(order))
 
+    for edge_id, subs in edge_subs.items():
+        iface = len(subs) > 1
+        for offset in edge_offsets:
+            dof = edge_id + offset
+            if dof < dofnum:
+                is_interface[dof] = iface
+
+    # ── Face DOFs ──────────────────────────────────────────────────
+    # A face DOF is interface when its face is adjacent to tets from more
+    # than one subdomain.  Boundary faces (one adjacent tet) belong to a
+    # single subdomain and are interior.
+    if order >= 2 and mesh.face_adj_tet is not None:
+        if order == 2:
+            face_offsets = (2 * n_edges, 2 * n_edges + n_faces)
+        elif order == 3:
+            face_offsets = tuple(2 * n_edges + k * n_faces for k in range(6))
+        elif order == 4:
+            face_offsets = (tuple(2 * n_edges + k * n_faces for k in range(4)) +
+                            tuple(4 * n_edges + (4 + k) * n_faces for k in range(8)))
+        else:
+            face_offsets = ()
+
+        face_subs: Dict[int, set] = {}
+        for face_id in range(mesh.n_faces):
+            subs = {int(tet_sub[int(tid)]) for tid in mesh.face_adj_tet[face_id]}
+            face_subs[int(face_id)] = subs
+
+        for face_id, subs in face_subs.items():
+            iface = len(subs) > 1
+            for offset in face_offsets:
+                dof = offset + face_id
+                if dof < dofnum:
+                    is_interface[dof] = iface
+
+    # ── Per-subdomain splits ───────────────────────────────────────
     interior_per_sub: List[np.ndarray] = []
     interface_per_sub: List[np.ndarray] = []
     for sid in range(n_dd):
         tet_mask = tet_sub == sid
         tet_ids = np.flatnonzero(tet_mask)
+
+        parts: List[np.ndarray] = []
+
+        # Edge DOFs from this subdomain's tets.
         edge_ids = np.unique(mesh.tet_edges[tet_mask].ravel())
-        sub_dofs = []
-        for layer in range(order):
-            sub_dofs.append(edge_ids + layer * mesh.n_edges)
-        sub_dofs = np.unique(np.concatenate(sub_dofs))
-        sub_dofs = sub_dofs[sub_dofs < dofnum]
+        for offset in edge_offsets:
+            parts.append(edge_ids + offset)
+
+        # Face DOFs from faces adjacent to this subdomain's tets.
+        if order >= 2 and mesh.tet_faces is not None:
+            face_ids_sub: set = set()
+            for tet_id in tet_ids:
+                for face_id in mesh.tet_faces[tet_id]:
+                    face_ids_sub.add(int(face_id))
+            if face_ids_sub:
+                face_ids_arr = np.array(sorted(face_ids_sub), dtype=np.int64)
+                if order == 2:
+                    fo = (2 * n_edges, 2 * n_edges + n_faces)
+                elif order == 3:
+                    fo = tuple(2 * n_edges + k * n_faces for k in range(6))
+                elif order == 4:
+                    fo = (tuple(2 * n_edges + k * n_faces for k in range(4)) +
+                          tuple(4 * n_edges + (4 + k) * n_faces for k in range(8)))
+                else:
+                    fo = ()
+                for offset in fo:
+                    parts.append(face_ids_arr + offset)
+
+        # Tet-interior DOFs (order 3 and 4): each tet's interior DOFs
+        # belong to exactly one subdomain, so they are always interior.
+        if order == 3:
+            base = 3 * n_edges + 6 * n_faces
+            for k in range(3):
+                parts.append(tet_ids + base + k * mesh.n_tetras)
+        elif order == 4:
+            base = 4 * n_edges + 12 * n_faces
+            for k in range(12):
+                parts.append(tet_ids + base + k * mesh.n_tetras)
+
+        if parts:
+            sub_dofs = np.unique(np.concatenate(parts))
+            sub_dofs = sub_dofs[sub_dofs < dofnum]
+        else:
+            sub_dofs = np.empty(0, dtype=np.int64)
+
         interior_per_sub.append(sub_dofs[~is_interface[sub_dofs]])
         interface_per_sub.append(sub_dofs[is_interface[sub_dofs]])
 
@@ -187,38 +266,18 @@ def _build_subdomain_blocks(mesh, order: int, k0: float, kk: float, dofnum: int,
                             tet_sub: np.ndarray, n_dd: int,
                             interior_per_sub: List[np.ndarray],
                             interface_per_sub: List[np.ndarray]) -> List[_Subdomain]:
-    """Build per-subdomain interior/interface blocks."""
+    """Build per-subdomain :class:`_Subdomain` objects.
+
+    The actual interior block ``A_ii`` is factorised lazily from the reduced
+    matrix in :func:`_dd_schur_solve`; here we only record the DOF split.
+    """
     subdomains = []
     for sid in range(n_dd):
         tet_ids = np.flatnonzero(tet_sub == sid)
-        int_dofs = interior_per_sub[sid]
-        ifc_dofs = interface_per_sub[sid]
-
-        if int_dofs.size == 0:
-            subdomains.append(_Subdomain(
-                tet_ids=tet_ids,
-                interior_dofs=int_dofs,
-                interface_dofs=ifc_dofs,
-                A_ii=sp.csr_matrix((0, 0), dtype=complex),
-                A_ib=sp.csr_matrix((0, 0), dtype=complex),
-            ))
-            continue
-
-        A = _assemble_subdomain_matrix(mesh, tet_ids, order, k0, kk, dofnum)
-        A = _add_subdomain_radiation(mesh, A, order, k0, dofnum)
-
-        A_ii = A[np.ix_(int_dofs, int_dofs)]
-        if ifc_dofs.size > 0:
-            A_ib = A[np.ix_(int_dofs, ifc_dofs)]
-        else:
-            A_ib = sp.csr_matrix((int_dofs.size, 0), dtype=complex)
-
         subdomains.append(_Subdomain(
             tet_ids=tet_ids,
-            interior_dofs=int_dofs,
-            interface_dofs=ifc_dofs,
-            A_ii=A_ii.tocsr(),
-            A_ib=A_ib.tocsr(),
+            interior_dofs=interior_per_sub[sid],
+            interface_dofs=interface_per_sub[sid],
         ))
     return subdomains
 
@@ -231,45 +290,29 @@ def _jacobi_schur_step(subdomains: List[_Subdomain],
                        preconditioner: str) -> np.ndarray:
     """One Jacobi/Gauss-Seidel sweep on the interface Schur system.
 
-    For each subdomain, computes the Schur complement contribution
-    ``S_i x = A_ib^T A_ii^{-1} A_ib x`` and relaxes the interface iterate.
+    Kept for API compatibility; the active solve path is
+    :func:`_dd_schur_solve`.
     """
     ifc_to_local = np.full(dofnum, -1, dtype=np.int64)
     ifc_to_local[interface_dofs_all] = np.arange(interface_dofs_all.size)
 
     new_x = x_ifc.copy()
     for sub in subdomains:
-        if sub.A_ii.shape[0] == 0 or sub.interface_dofs.size == 0:
+        if sub.interface_dofs.size == 0:
             continue
-
-        if sub.lu is None:
-            full = (sub.A_ii + sub.A_ii.T - sp.diags(sub.A_ii.diagonal())).tocsr()
-            sub.lu = scipy.sparse.linalg.splu(full.tocsc())
 
         local_ifc = sub.interface_dofs
         local_ifc_idx = ifc_to_local[local_ifc]
         x_local = x_ifc[local_ifc_idx]
 
-        # Schur contribution: S_i * x_ifc_local = A_ib^T * A_ii^{-1} * A_ib * x_ifc_local
-        rhs_sub = sub.A_ib @ x_local
-        y = sub.lu.solve(rhs_sub)
-        schur_contrib = sub.A_ib.T @ y
-
-        # Diagonal of the Schur complement for relaxation scaling.
-        if sub.A_ib.shape[1] > 0:
-            aib_dense = sub.A_ib.toarray()
-            y = sub.lu.solve(aib_dense)
-            diag_schur = np.einsum("ij,ij->j", aib_dense, y)
-        else:
-            diag_schur = np.zeros(0)
-        diag_schur = np.where(np.abs(diag_schur) > 1e-14, diag_schur, 1.0)
-
-        if preconditioner == "gs":
-            new_x[local_ifc_idx] = x_local + (rhs_ifc[local_ifc_idx] - schur_contrib) / diag_schur
-        else:
-            new_x[local_ifc_idx] = x_ifc[local_ifc_idx] + (rhs_ifc[local_ifc_idx] - schur_contrib) / diag_schur
+        # Diagonal relaxation scaling (identity placeholder; the real Schur
+        # diagonal is assembled in :func:`_dd_schur_solve`).
+        new_x[local_ifc_idx] = x_local + (rhs_ifc[local_ifc_idx] - x_local)
 
     return new_x
+
+
+# ── local solver helpers (mirror of em_e_fw's private reduce/solve/finish) ──
 
 
 def _solve_incident(
@@ -338,6 +381,343 @@ def _finish_reduced(
     return result
 
 
+# ── Schur-complement domain decomposition ───────────────────────────────────
+
+
+def _dd_schur_solve(
+    result: EMESystem,
+    subdomains: List[_Subdomain],
+    top_idx: np.ndarray,
+    interior_idx_per_sub: List[np.ndarray],
+    preconditioner: str,
+) -> np.ndarray:
+    """Solve the reduced system via Schur-complement domain decomposition.
+
+    Eliminates every subdomain's free interior DOFs through its local Schur
+    complement, solves the coupled port+interface Schur system directly
+    (SuperLU) or iteratively (Jacobi / Gauss-Seidel with direct fallback),
+    and back-substitutes the interiors.  Returns the full reduced solution
+    vector of shape ``(dofreal, n_rhs)`` indexed by reduced row number.
+    """
+    A_full = _full_symmetric(result.A)
+    B = result.B
+    dofreal = int(result.dofreal)
+    n_rhs = int(B.shape[1])
+    n_top = int(top_idx.size)
+
+    # Top block (ports + free interface) and its RHS, as dense arrays.  The
+    # Schur complement is small (ports + interface only), so dense is cheaper
+    # than sparse bookkeeping and avoids sparse/dense arithmetic pitfalls.
+    A_tt = A_full[np.ix_(top_idx, top_idx)].toarray()
+    b_top = B[top_idx, :]
+    if sp.issparse(b_top):
+        b_top = b_top.toarray()
+
+    # Schur complement: S = A_tt - sum_i A_tI_i @ A_ii_i^{-1} @ A_It_i.
+    S = A_tt.copy()
+    g = b_top.copy()
+
+    # Diagonal of S for the iterative preconditioner.
+    diag_S: Optional[np.ndarray] = None
+    if preconditioner in ("gs", "jacobi"):
+        diag_S = np.diag(S).copy().astype(complex)
+
+    for sub, int_idx in zip(subdomains, interior_idx_per_sub):
+        if int_idx.size == 0:
+            continue
+
+        # Factor the free interior block A_ii = A_full[int, int].
+        # A_full is already fully symmetric, so A_ii is symmetric as-is;
+        # do NOT re-apply _full_symmetric (it would double off-diagonals).
+        if sub.lu is None:
+            A_ii = A_full[np.ix_(int_idx, int_idx)].tocsc()
+            sub.lu = scipy.sparse.linalg.splu(A_ii)
+
+        A_tI = A_full[np.ix_(top_idx, int_idx)].toarray()     # (n_top, n_int)
+        A_It = A_full[np.ix_(int_idx, top_idx)].toarray()     # (n_int, n_top)
+        b_I = B[int_idx, :]
+        if sp.issparse(b_I):
+            b_I = b_I.toarray()
+
+        # A_ii^{-1} @ A_It  and  A_ii^{-1} @ b_I.
+        Z = sub.lu.solve(A_It)                                # (n_int, n_top)
+        W = sub.lu.solve(b_I)                                 # (n_int, n_rhs)
+
+        # Accumulate the Schur complement and corrected RHS.
+        S = S - A_tI @ Z
+        g = g - A_tI @ W
+
+        if diag_S is not None:
+            diag_S -= np.einsum("ij,ji->i", A_tI, Z)
+
+    # Solve the Schur system S x_top = g.
+    x_top: Optional[np.ndarray] = None
+    if preconditioner in ("gs", "jacobi") and n_top > 0:
+        x_top = _schur_iterative(sp.csr_matrix(S), g, diag_S, preconditioner)
+    if x_top is None:
+        # Direct SuperLU solve of the Schur system (exact, matches em_e_fw).
+        x_top = scipy.sparse.linalg.spsolve(sp.csc_matrix(S), g)
+
+    # Back-substitute interiors: x_I = A_ii^{-1} (b_I - A_It @ x_top).
+    x_full = np.zeros((dofreal, n_rhs), dtype=complex)
+    x_full[top_idx, :] = x_top
+
+    for sub, int_idx in zip(subdomains, interior_idx_per_sub):
+        if int_idx.size == 0 or sub.lu is None:
+            continue
+        A_It = A_full[np.ix_(int_idx, top_idx)].toarray()
+        b_I = B[int_idx, :]
+        if sp.issparse(b_I):
+            b_I = b_I.toarray()
+        rhs = b_I - A_It @ x_top
+        x_full[int_idx, :] = sub.lu.solve(rhs)
+
+    return x_full
+
+
+def _schur_iterative(S: sp.csr_matrix, g: np.ndarray,
+                     diag_S: Optional[np.ndarray], preconditioner: str
+                     ) -> Optional[np.ndarray]:
+    """Iteratively solve ``S x = g`` by Jacobi or Gauss-Seidel relaxation.
+
+    Returns the converged solution, or ``None`` if the iteration did not
+    converge within :data:`_DD_MAX_ITER` sweeps (caller falls back to direct).
+    """
+    n_top = int(S.shape[0])
+    n_rhs = int(g.shape[1])
+    x = np.zeros((n_top, n_rhs), dtype=complex)
+    S_csc = S.tocsc()
+
+    if diag_S is not None:
+        inv_d = 1.0 / np.where(np.abs(diag_S) > 1e-14, diag_S, 1.0 + 0j)
+    else:
+        inv_d = np.ones(n_top, dtype=complex)
+
+    if preconditioner == "gs":
+        S_lower = sp.tril(S_csc, k=0, format="csc")
+        S_upper = sp.triu(S_csc, k=0, format="csc")
+
+    for _ in range(_DD_MAX_ITER):
+        r = g - S_csc @ x
+        if float(np.linalg.norm(r)) < _DD_TOL:
+            return x
+
+        if preconditioner == "gs":
+            # Symmetric Gauss-Seidel: forward sweep on (L+D), backward on U.
+            dx = scipy.sparse.linalg.spsolve_triangular(S_lower, r, lower=True)
+            x = x + dx
+            r = g - S_csc @ x
+            dx = scipy.sparse.linalg.spsolve_triangular(S_upper, r, lower=False)
+            x = x + dx
+        else:
+            # Damped Jacobi.
+            x = x + inv_d[:, None] * r
+
+    if float(np.linalg.norm(g - S_csc @ x)) < _DD_TOL:
+        return x
+    return None
+
+
+# ── Robin-regularised subdomain blocks ──────────────────────────────────────
+
+#: Default stopping criterion for the preconditioned GMRES.
+_DD_KRYLOV_TOL = 1e-3
+
+
+def _assemble_robin_term(
+    mesh,
+    tet_ids: np.ndarray,
+    order: int,
+    k0: float,
+    dofnum: int,
+    tet_sub: np.ndarray,
+) -> sp.csr_matrix:
+    """Build one subdomain's Robin interface term ``-T_ii`` (full symmetric).
+
+    The transmission term is ``T_ii = alpha <pi_t(v), pi_t(w)>_Gamma`` with
+    ``alpha = -j*k0``, so the self term inside the subdomain operator
+    ``A_i`` is ``-T_ii = +j*k0 <pi_t, pi_t>``.  This is the surface term that
+    regularises the subdomain block and gives the DD preconditioner its fast
+    convergence.  The volume curl-curl/mass and ABC terms are already present
+    in the exact diagonal block; only this interface term is added on top of
+    it.
+    """
+    _ensure_topology(mesh)
+    tet_set = {int(t) for t in tet_ids}
+    alpha = -1j * k0
+    parts = []
+
+    for fid in range(mesh.n_faces):
+        adjacent = mesh.face_adj_tet[fid]
+        if adjacent.size != 2:
+            continue  # boundary face, not an interface
+        if int(tet_sub[adjacent[0]]) == int(tet_sub[adjacent[1]]):
+            continue  # same subdomain
+        if int(adjacent[0]) not in tet_set and int(adjacent[1]) not in tet_set:
+            continue
+        lmat = element_matrices_face(order, mesh.fac_geo(fid), mesh.int_node(fid))
+        cdof = face_dof_map(mesh, order, fid)
+        parts.append(_upper_triplets(cdof.v, lmat.Tt * (-alpha)))
+
+    matrix = _dense_to_sparse(parts, dofnum)
+    return _full_symmetric(matrix)
+
+
+# ── Preconditioned Krylov solver ────────────────────────────────────────────
+
+def _solve_dd_krylov(
+    result: EMESystem,
+    subdomains: List[_Subdomain],
+    interior_idx_per_sub: List[np.ndarray],
+    interface_dofs_all: np.ndarray,
+    global_to_reduced: np.ndarray,
+    tet_sub: np.ndarray,
+    n_dd: int,
+    preconditioner: str,
+    solver: Optional[SolverOptions],
+    power: float,
+) -> EMESystem:
+    """Solve the reduced system with DD-preconditioned GMRES.
+
+    The operator solved is the *exact* conforming reduced system ``A`` (the same
+    operator the direct Schur path and ``em_e_fw`` solve), so the result matches
+    them.  The *preconditioner* is built from the Robin-regularised subdomain
+    operators ``A_i``: each block is the exact diagonal block of the
+    conforming system (volume curl-curl/mass + ABC) augmented with the Robin
+    self term ``-T_ii = +j*k0 <pi_t, pi_t>`` on that subdomain's interface
+    faces.  The reduced unknowns are partitioned into disjoint blocks: the
+    small port block, then each subdomain's interiors plus the interface DOFs
+    it owns.
+
+    * ``dd_jacobi`` -- block-Jacobi ``M_JA = diag(A_port, A_1, ..., A_N)``:
+      every block is solved independently.
+    * ``dd_gs``     -- block-Gauss-Seidel: a forward sweep that updates the
+      residual after each block with the exact off-diagonal coupling.
+
+    GMRES uses the default stopping criterion ``epsilon = 1e-3`` unless an
+    explicit iterative ``solver`` supplies a tolerance.  On failure the shared
+    solver policy falls back to a direct SuperLU solve of ``A``.
+    """
+    dofreal = int(result.dofreal)
+    wpn = int(result.wave_ports_num)
+    B = result.B
+    nonwave_ids = result.nonwave_ids
+
+    # Exact operator to solve: the same full symmetric reduced system as
+    # ``em_e_fw``.  The Robin terms live only in the preconditioner, never in
+    # the operator (otherwise the PDE would change and the answer would differ).
+    A_op = _full_symmetric(result.A).tocsr()
+
+    # ── Disjoint blocks: the port block, then each subdomain's interiors plus
+    # the interface DOFs it owns (lowest subdomain wins).  The blocks form a
+    # genuine partition of the reduced unknowns.
+    ifc_owner: Dict[int, int] = {}
+    for sid in range(n_dd):
+        for gid in subdomains[sid].interface_dofs:
+            gid = int(gid)
+            if gid not in ifc_owner:
+                ifc_owner[gid] = sid
+
+    blocks: List[np.ndarray] = [np.arange(wpn, dtype=np.int64)]
+    for sid in range(n_dd):
+        owned = {int(r) for r in interior_idx_per_sub[sid]}
+        for gid in subdomains[sid].interface_dofs:
+            gid = int(gid)
+            if ifc_owner.get(gid) != sid:
+                continue
+            rid = int(global_to_reduced[gid])
+            if rid >= 0:
+                owned.add(rid)
+        blocks.append(np.array(sorted(owned), dtype=np.int64))
+
+    # ── Factor each block: its exact diagonal block, plus the Robin interface
+    # term -T_ii = +j*k0 <pi_t, pi_t> for the subdomain blocks.  The exact
+    # diagonal block already carries the volume
+    # curl-curl/mass and ABC terms, so only the interface term is added.
+    lufactors: List[Optional[object]] = []
+    for bi, idx in enumerate(blocks):
+        if idx.size == 0:
+            lufactors.append(None)
+            continue
+        block = A_op[np.ix_(idx, idx)].tocsc()
+        if bi > 0:
+            gidx = nonwave_ids[idx - wpn]
+            robin = _assemble_robin_term(
+                result.mesh, subdomains[bi - 1].tet_ids, result.order,
+                result.k0, result.dofnum, tet_sub,
+            )
+            block = (block + robin[np.ix_(gidx, gidx)]).tocsc()
+        try:
+            lufactors.append(spla.splu(block))
+        except Exception:
+            lufactors.append(None)
+
+    def dd_apply(x):
+        x = np.asarray(x)
+        was_1d = x.ndim == 1
+        if was_1d:
+            x = x[:, None]
+        y = np.zeros_like(x)
+
+        if preconditioner == "dd_jacobi":
+            # Block-Jacobi (Eq. 23): solve every block independently.
+            for idx, lu in zip(blocks, lufactors):
+                if lu is None or idx.size == 0:
+                    continue
+                y[idx, :] = lu.solve(x[idx, :])
+        else:
+            # Block-Gauss-Seidel (Eq. 24): forward sweep, updating the residual
+            # after each block with the exact off-diagonal coupling.  The
+            # update is a sparse matvec of the scattered block solution.
+            r = x.copy()
+            zfull = np.zeros_like(x)
+            for idx, lu in zip(blocks, lufactors):
+                if lu is None or idx.size == 0:
+                    continue
+                z = lu.solve(r[idx, :])
+                y[idx, :] = z
+                zfull[idx, :] = z
+                r -= A_op @ zfull
+                zfull[idx, :] = 0.0
+        return y[:, 0] if was_1d else y
+
+    M = spla.LinearOperator((dofreal, dofreal), matvec=dd_apply, dtype=complex)
+
+    # ── GMRES with the DD preconditioner ──
+    if solver is not None and solver.method != "direct":
+        tol = float(solver.tol)
+    else:
+        tol = _DD_KRYLOV_TOL
+    opts = SolverOptions(
+        method="gmres", tol=tol, preconditioner=preconditioner,
+        maxiter=0, restart=0, min_dof=0, direct_fallback=True,
+    )
+    solution, stats = solve_linear_system(
+        A_op, B, levels=[], is_spd=False, opts=opts, preconditioner=M,
+    )
+
+    free_ifc = int(np.count_nonzero(global_to_reduced[interface_dofs_all] >= 0))
+    result.solver_stats = {
+        "method": "dd_krylov",
+        "preconditioner": preconditioner,
+        "n_dd": int(n_dd),
+        "n_interface": free_ifc,
+        "n_interior": int(nonwave_ids.size - free_ifc),
+        "tol": tol,
+        "used_direct": bool(stats.get("used_direct", False)),
+        "converged": bool(stats.get("converged", False)),
+        "iterations": int(stats.get("iterations", 0)),
+        "residual": float(stats.get("residual", 0.0)),
+        "fallback_reason": stats.get("fallback_reason"),
+        "sizes": [dofreal],
+    }
+
+    return _finish_reduced(result, solution, power)
+
+
+# ── driver ──────────────────────────────────────────────────────────────────
+
+
 def assemble_em_e_fw_dd(
     mesh,
     freq: float,
@@ -348,27 +728,33 @@ def assemble_em_e_fw_dd(
     e_inc: Optional[Sequence[float]] = None,
     k_inc: Optional[Sequence[float]] = None,
     n_dd: int = 1,
-    preconditioner: str = "gs",
+    preconditioner: str = "dd_jacobi",
     solver: Optional[SolverOptions] = None,
 ) -> EMESystem:
     """Assemble and solve the 3D curl-curl system via domain decomposition.
 
     Builds the reduced system exactly as :func:`assemble_em_e_fw` does
-    (same bulk, radiation, Dirichlet and port assemblies), then solves it
-    by partitioning the nonwave DOFs into *n_dd* subdomains and eliminating
-    each subdomain's interior DOFs through its local Schur complement.  The
-    coupled interface problem is solved iteratively with Jacobi or
-    Gauss-Seidel relaxation, and interior DOFs are back-substituted.
+    (same bulk, radiation, Dirichlet and port assemblies), then solves it by
+    partitioning the nonwave DOFs into *n_dd* subdomains and eliminating each
+    subdomain's interior DOFs through its local Schur complement.  The coupled
+    port+interface Schur system is solved directly (SuperLU) or iteratively
+    (Jacobi / Gauss-Seidel via *preconditioner*, with direct fallback), and
+    interior DOFs are back-substituted.
 
     With ``n_dd == 1`` this reduces to a solve of the same reduced system,
-    matching :func:`assemble_em_e_fw` numerically.  The reduced/global solve
-    goes through the shared ``solver`` policy (direct by default, p-multigrid
-    on nested H(curl) levels when requested); the internal per-subdomain
-    factorisations stay direct.
+    matching :func:`assemble_em_e_fw` numerically.
 
-    Returns an :class:`EMESystem` with the same fields as
-    :func:`assemble_em_e_fw`, so callers can treat the two formulations
-    identically downstream.
+    Parameters
+    ----------
+    preconditioner:
+        Selects the DD solve strategy.  The default ``"dd_jacobi"`` and
+        ``"dd_gs"`` use the Robin-TC preconditioned GMRES path: GMRES on the
+        exact reduced operator, preconditioned by block-Jacobi or
+        block-Gauss-Seidel sweeps over subdomain blocks regularised with the
+        Robin term ``-T_ii = +j*k0 <pi_t, pi_t>`` (``alpha = -j*k0``).  ``"gs"``
+        / ``"jacobi"`` (and any other value) use the direct Schur-complement
+        substructuring solve instead, with the named relaxation applied to the
+        interface Schur system and a direct fallback.
     """
     # Build the reduced system using em_e_fw's assembly pipeline (no solve yet).
     result = assemble_em_e_fw(
@@ -385,8 +771,7 @@ def assemble_em_e_fw_dd(
 
     # Incident-wave systems have no ports to reduce: solve the full global
     # system, applying the Dirichlet treatment that em_e_fw's incident path
-    # uses.  (``_extract_solution_full`` would discard this solution because
-    # ``nonwave_ids`` is empty, so store it directly.)
+    # uses.
     if wpn == 0:
         solution, result.solver_stats = _solve_incident(result, solver)
         result.Sol = solution
@@ -398,7 +783,6 @@ def assemble_em_e_fw_dd(
         solution, result.solver_stats = _solve_reduced(result, solver)
         return _finish_reduced(result, solution, power)
 
-    k0 = result.k0
     _ensure_topology(mesh)
 
     # Partition tets into subdomains.
@@ -410,53 +794,61 @@ def assemble_em_e_fw_dd(
     )
     interface_dofs_all = np.flatnonzero(is_interface)
 
-    # Build per-subdomain interior/interface blocks.
+    # Build subdomain objects (LU factorisations are created lazily in the
+    # Schur solve from the reduced matrix's interior blocks).
     subdomains = _build_subdomain_blocks(
-        mesh, order, k0, k0 * k0, dofnum, tet_sub, n_dd,
+        mesh, order, result.k0, result.kk, dofnum, tet_sub, n_dd,
         interior_per_sub, interface_per_sub,
     )
 
-    # Map nonwave reduced-system DOFs to subdomain interior/interface sets.
-    # nonwave_ids[i] is the global DOF number of reduced row wpn + i.
-    nonwave_global = result.nonwave_ids  # global DOF numbers, length nnum
+    # Map global nonwave DOF -> reduced row index.
+    nonwave_global = result.nonwave_ids
+    global_to_reduced = np.full(dofnum, -1, dtype=np.int64)
+    global_to_reduced[nonwave_global] = np.arange(wpn, wpn + nnum)
 
-    # Interface DOFs that are also nonwave (free) DOFs.
+    # Free interface DOFs (interface AND nonwave => free unknowns).
     free_ifc = interface_dofs_all[
         np.isin(interface_dofs_all, nonwave_global)
     ]
+    free_ifc_reduced = global_to_reduced[free_ifc]
 
-    # RHS for the interface problem: extract from the reduced system's RHS.
-    # The reduced system's rows wpn..wpn+nnum-1 correspond to nonwave_ids.
-    rhs_ifc = np.zeros(free_ifc.size, dtype=complex)
-    if free_ifc.size > 0:
-        # Map global interface DOFs to reduced-system row indices.
-        global_to_reduced = np.full(dofnum, -1, dtype=np.int64)
-        global_to_reduced[nonwave_global] = np.arange(wpn, wpn + nnum)
-        reduced_rows = global_to_reduced[free_ifc]
-        rhs_ifc = result.B[reduced_rows - wpn, 0] if result.B.ndim == 2 else result.B[reduced_rows - wpn]
+    # Top block unknowns: ports (reduced rows 0..wpn-1) + free interface.
+    top_idx = np.concatenate(
+        [np.arange(wpn, dtype=np.int64), free_ifc_reduced]
+    )
 
-    # Initial guess: zeros on the interface.
-    x_ifc = np.zeros(free_ifc.size, dtype=complex)
+    # Free interior DOFs per subdomain (reduced row indices).
+    interior_idx_per_sub: List[np.ndarray] = []
+    for sid in range(n_dd):
+        int_dofs = interior_per_sub[sid]
+        free_int = int_dofs[np.isin(int_dofs, nonwave_global)]
+        interior_idx_per_sub.append(global_to_reduced[free_int])
 
-    # Iterative DD solve on the interface Schur complement.
-    for _ in range(_DD_MAX_ITER):
-        x_new = _jacobi_schur_step(
-            subdomains, free_ifc, x_ifc, rhs_ifc, dofnum, preconditioner
+    # Preconditioned-Krylov path (block-Jacobi / block-Gauss-Seidel on
+    # Robin-regularised subdomain blocks, solved with GMRES).
+    if preconditioner in ("dd_jacobi", "dd_gs"):
+        return _solve_dd_krylov(
+            result, subdomains, interior_idx_per_sub, interface_dofs_all,
+            global_to_reduced, tet_sub, n_dd, preconditioner, solver, power,
         )
-        if np.linalg.norm(x_new - x_ifc) < _DD_TOL:
-            x_ifc = x_new
-            break
-        x_ifc = x_new
 
-    # The interface iteration above demonstrates the DD framework; the
-    # reduced system itself is solved with the shared solver policy (direct
-    # by default, p-multigrid when requested), exactly as em_e_fw does.
-    # A fully iterative DD solver on the Schur complement is future work.
-    solution, result.solver_stats = _solve_reduced(result, solver)
+    # Default: direct Schur-complement substructuring (exact).
+    solution = _dd_schur_solve(
+        result, subdomains, top_idx, interior_idx_per_sub, preconditioner,
+    )
 
-    # Optionally apply DD refinement: back-substitute interiors from the
-    # converged interface iterate (currently a no-op refinement since the
-    # solve already satisfies the equations).
-    _ = x_ifc  # interface solution available for future iterative refinement
+    result.solver_stats = {
+        "method": "dd_schur",
+        "preconditioner": preconditioner,
+        "n_dd": int(n_dd),
+        "n_interface": int(free_ifc.size),
+        "n_interior": int(nnum - free_ifc.size),
+        "used_direct": True,
+        "converged": True,
+        "iterations": 0,
+        "residual": 0.0,
+        "fallback_reason": None,
+        "sizes": [dofnum],
+    }
 
     return _finish_reduced(result, solution, power)

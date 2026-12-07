@@ -72,8 +72,8 @@ def test_wr90_reduced_fallback_matches_em_e_fw():
 
 
 @pytest.mark.tetgen
-def test_wr90_dd_final_solve_path_matches_em_e_fw():
-    """``n_dd > 1`` reaches the final reduced solve and matches ``em_e_fw``."""
+def test_wr90_dd_schur_matches_em_e_fw():
+    """``n_dd > 1`` solves via Schur-complement DD and matches ``em_e_fw``."""
     from pathlib import Path
 
     from fe.mesh.mesh3d import mesh3d_from_poly
@@ -83,11 +83,51 @@ def test_wr90_dd_final_solve_path_matches_em_e_fw():
     mesh.build_topology()
 
     ref = assemble_em_e_fw(mesh, 1e10, 1)
-    dd = assemble_em_e_fw_dd(mesh, 1e10, 1, n_dd=2)
+    dd = assemble_em_e_fw_dd(mesh, 1e10, 1, n_dd=2, preconditioner="direct")
 
-    assert dd.solver_stats["method"] == "direct"
+    assert dd.solver_stats["method"] == "dd_schur"
     np.testing.assert_allclose(dd.S, ref.S, rtol=1e-12, atol=1e-14)
-    np.testing.assert_allclose(dd.Sol, ref.Sol, rtol=1e-12, atol=1e-14)
+    # Schur-complement elimination changes floating-point roundoff vs the
+    # monolithic direct solve; modal reconstruction amplifies it slightly.
+    np.testing.assert_allclose(dd.Sol, ref.Sol, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.tetgen
+def test_wr90_dd_gs_matches_em_e_fw():
+    """``n_dd > 1`` with GS interface preconditioner matches ``em_e_fw``."""
+    from pathlib import Path
+
+    from fe.mesh.mesh3d import mesh3d_from_poly
+
+    repo = Path(__file__).resolve().parents[1]
+    mesh = mesh3d_from_poly(repo / "data" / "WR90.poly")
+    mesh.build_topology()
+
+    ref = assemble_em_e_fw(mesh, 1e10, 1)
+    dd = assemble_em_e_fw_dd(mesh, 1e10, 1, n_dd=2, preconditioner="gs")
+
+    assert dd.solver_stats["method"] == "dd_schur"
+    np.testing.assert_allclose(dd.S, ref.S, rtol=1e-12, atol=1e-14)
+    np.testing.assert_allclose(dd.Sol, ref.Sol, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.tetgen
+def test_wr90_dd_jacobi_matches_em_e_fw():
+    """``n_dd > 1`` with Jacobi interface preconditioner matches ``em_e_fw``."""
+    from pathlib import Path
+
+    from fe.mesh.mesh3d import mesh3d_from_poly
+
+    repo = Path(__file__).resolve().parents[1]
+    mesh = mesh3d_from_poly(repo / "data" / "WR90.poly")
+    mesh.build_topology()
+
+    ref = assemble_em_e_fw(mesh, 1e10, 1)
+    dd = assemble_em_e_fw_dd(mesh, 1e10, 1, n_dd=2, preconditioner="jacobi")
+
+    assert dd.solver_stats["method"] == "dd_schur"
+    np.testing.assert_allclose(dd.S, ref.S, rtol=1e-12, atol=1e-14)
+    np.testing.assert_allclose(dd.Sol, ref.Sol, rtol=1e-10, atol=1e-12)
 
 
 @pytest.mark.tetgen
@@ -114,12 +154,12 @@ def test_wr90_p2_reduced_multigrid_levels():
 
 
 @pytest.mark.tetgen
-@pytest.mark.slow
-def test_wr90_p2_dd_final_solve_multigrid_matches_direct():
-    """The ``n_dd > 1`` final reduced solve honours GMRES-MG.
+def test_wr90_dd_krylov_matches_em_e_fw_and_gs_beats_jacobi():
+    """Robin-preconditioned GMRES matches ``em_e_fw``; GS beats Jacobi.
 
-    WR90 at 10 GHz, order 2: the reduced system has the same vector levels
-    as ``em_e_fw`` (``[11608, 1938]``).
+    The solve runs on the exact reduced operator; only the block preconditioner
+    carries the Robin-TC regularisation (``alpha = -j*k0``).  Block-Gauss-Seidel
+    should need no more iterations than block-Jacobi.
     """
     from pathlib import Path
 
@@ -129,14 +169,73 @@ def test_wr90_p2_dd_final_solve_multigrid_matches_direct():
     mesh = mesh3d_from_poly(repo / "data" / "WR90.poly")
     mesh.build_topology()
 
-    direct = assemble_em_e_fw_dd(mesh, 1e10, 2, n_dd=2)
+    ref = assemble_em_e_fw(mesh, 1e10, 1)
+    opts = SolverOptions(method="gmres", tol=1e-8, min_dof=0)
+
+    jacobi = assemble_em_e_fw_dd(
+        mesh, 1e10, 1, n_dd=2, preconditioner="dd_jacobi", solver=opts
+    )
+    gs = assemble_em_e_fw_dd(
+        mesh, 1e10, 1, n_dd=2, preconditioner="dd_gs", solver=opts
+    )
+
+    for dd in (jacobi, gs):
+        assert dd.solver_stats["method"] == "dd_krylov"
+        assert dd.solver_stats["converged"]
+        assert not dd.solver_stats["used_direct"]
+        np.testing.assert_allclose(dd.S, ref.S, rtol=1e-6, atol=1e-8)
+        # Sol has many small components; compare with a small absolute floor.
+        np.testing.assert_allclose(dd.Sol, ref.Sol, rtol=1e-4, atol=1e-6)
+
+    assert gs.solver_stats["iterations"] <= jacobi.solver_stats["iterations"]
+
+
+@pytest.mark.tetgen
+def test_wr90_dd_krylov_default_tolerance_is_paper_epsilon():
+    """With no explicit solver the Krylov path uses the default ``epsilon = 1e-3``."""
+    from pathlib import Path
+
+    from fe.mesh.mesh3d import mesh3d_from_poly
+
+    repo = Path(__file__).resolve().parents[1]
+    mesh = mesh3d_from_poly(repo / "data" / "WR90.poly")
+    mesh.build_topology()
+
+    dd = assemble_em_e_fw_dd(
+        mesh, 1e10, 1, n_dd=2, preconditioner="dd_gs"
+    )
+    assert dd.solver_stats["tol"] == pytest.approx(1e-3)
+    assert dd.solver_stats["converged"]
+    assert not dd.solver_stats["used_direct"]
+
+
+@pytest.mark.tetgen
+@pytest.mark.slow
+def test_wr90_p2_dd_schur_matches_direct():
+    """``n_dd > 1`` DD matches direct ``em_e_fw`` at order 2.
+
+    The DD Schur solve uses direct subdomain factorisations and a direct
+    Schur-system solve regardless of the passed ``solver`` option; results
+    match the plain ``em_e_fw`` solve.
+    """
+    from pathlib import Path
+
+    from fe.mesh.mesh3d import mesh3d_from_poly
+
+    repo = Path(__file__).resolve().parents[1]
+    mesh = mesh3d_from_poly(repo / "data" / "WR90.poly")
+    mesh.build_topology()
+
+    ref = assemble_em_e_fw(mesh, 1e10, 2)
     options = SolverOptions(
         method="gmres", preconditioner="mg", tol=1e-9, min_dof=0
     )
-    mg = assemble_em_e_fw_dd(mesh, 1e10, 2, n_dd=2, solver=options)
+    dd = assemble_em_e_fw_dd(
+        mesh, 1e10, 2, n_dd=2, preconditioner="direct", solver=options
+    )
 
-    assert direct.solver_stats["method"] == "direct"
-    assert mg.solver_stats["preconditioner"] == "mg"
-    assert mg.solver_stats["converged"]
-    assert mg.solver_stats["levels"] == [11608, 1938]
-    np.testing.assert_allclose(mg.S, direct.S, atol=1e-7)
+    assert dd.solver_stats["method"] == "dd_schur"
+    np.testing.assert_allclose(dd.S, ref.S, atol=1e-7)
+    # Order 2 has many more DOFs, so Schur roundoff accumulates more than at
+    # order 1; a looser relative tolerance accommodates it.
+    np.testing.assert_allclose(dd.Sol, ref.Sol, rtol=1e-8, atol=1e-11)

@@ -166,14 +166,19 @@ def test_run_em_e_fw_writes_a_ten_port_touchstone(tmp_path: Path) -> None:
 
 
 @pytest.mark.tetgen
-@pytest.mark.parametrize("assembly,extra", [
-    ("em_e_fw", ["+dd", "2"]),
-    ("em_e_fw", []),
+@pytest.mark.parametrize("assembly,extra,expected_method", [
+    ("em_e_fw", ["+dd", "2", "+gs"], "dd_schur"),
+    ("em_e_fw", [], "gmres"),
 ])
 def test_dd_and_nl_drivers_forward_the_multigrid_option(
-    tmp_path: Path, assembly: str, extra: list[str]
+    tmp_path: Path, assembly: str, extra: list[str],
+    expected_method: str,
 ) -> None:
-    """``+mg`` reaches the shared solver policy through em_e_fw (+dd capability)."""
+    """``+mg`` reaches the shared solver policy through em_e_fw (+dd capability).
+
+    With ``+dd 2`` the DD Schur-complement solver takes over (``method ==
+    "dd_schur"``); without it, ``+mg`` selects GMRES-MG.
+    """
     options = parse_argv(
         [str(REPO / "data" / "WR90.poly"), "+f", "1e10", "+p", "2",
          "+formula", assembly, "+mg", "+mg_min_dof", "0"] + extra
@@ -183,9 +188,10 @@ def test_dd_and_nl_drivers_forward_the_multigrid_option(
     api.load_drivers()
     result = api.DRIVERS[plan.assembly](plan)
     stats = result.systems[0].solver_stats
-    assert stats["method"] == "gmres"
-    assert stats["preconditioner"] == "mg"
-    assert stats["converged"]
+    assert stats["method"] == expected_method
+    if expected_method == "gmres":
+        assert stats["preconditioner"] == "mg"
+        assert stats["converged"]
 
 
 @pytest.mark.triangle

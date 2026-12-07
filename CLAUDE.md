@@ -48,7 +48,7 @@ CLI subcommands: `run`, `sweep`, `mesh`, `sparam`, `eigen`, `info`, `models`
 (legacy positional form is kept). Exit codes: `0` success, `1` usage error,
 `2` formulation not ported, `3` I/O error. The default parser also
 implements flags the C++ documentation lists but never applied (`+gmres`,
-`+nl`, `+rad`, `+dd`, `+einc`, `+fs`) and the `+tfe`/`+sparam` output controls.
+`+nl`, `+rad`, `+einc`, `+fs`) and the `+tfe`/`+sparam` output controls.
 There is no `fe` console script — always invoke via `python -m fe`.
 
 ## High-level architecture
@@ -114,6 +114,36 @@ leading principal submatrices (injection transfer); no mesh hierarchy is built.
 `SolverOptions.from_options(options)` maps `+direct`/`+gmres`/`+mg`/`+mg_*`
 flags onto the solver object. `+mg_min_dof` (default 5000) keeps small systems
 direct.
+
+**Domain decomposition** (`+dd N`): `em_e_fw` supports non-overlapping
+domain decomposition for the 3D curl-curl problem, with two solve modes
+(`fe/core/assemblers/em_e_fw_dd.py`):
+
+- **Direct Schur substructuring** (`+gs` / `+jc`): `+dd N` partitions the
+  tetrahedral mesh into *N* geometric slabs, splits the nonwave DOFs into
+  per-subdomain interiors and shared interfaces, eliminates each subdomain's
+  interior block with a SuperLU LU, forms the coupled port+interface Schur
+  complement, solves it directly (or iteratively with `+gs`/`+jc` and direct
+  fallback), and back-substitutes interiors.
+  `solver_stats["method"] == "dd_schur"`.
+- **Robin-preconditioned GMRES** (default; `+ddjc` / `+ddgs`): solves the
+  *same* reduced operator with GMRES, preconditioned by block-Jacobi or
+  block-Gauss-Seidel sweeps (`M_JA = diag(A_port, A_1..A_N)`) over disjoint
+  blocks. Each subdomain block is its exact diagonal block augmented with the
+  first-order Robin transmission-condition term `-T_ii = +j*k0 <pi_t, pi_t>`
+  on the interface (`alpha = -j*k0`). The stopping criterion is
+  `epsilon = 1e-3`, unless an explicit iterative `solver` supplies a tighter
+  tolerance. `solver_stats` reports `method: "dd_krylov"`, `preconditioner`,
+  `iterations`, `residual`, `converged`, `tol`, `n_dd`, `n_interface`,
+  `n_interior`.
+
+With `n_dd == 1` (the default) both modes reduce to the same direct reduced
+solve as plain `em_e_fw`. Port modal DOFs are never partitioned; PerfectE
+Dirichlet DOFs are excluded from the partition. `+gs`/`+jc` select the direct
+Schur path's interface relaxation (`dd_preconditioner`); `+ddjc`/`+ddgs`
+select the Krylov path. Both modes match `em_e_fw` to solver tolerance, and
+block-GS needs no more iterations than block-Jacobi on WR90 (the paper's
+qualitative result).
 
 **Mesh and model resolution** (`fe/paths.py`): `FE_ROOT` overrides the repo
 root and `FE_DATA` the model directory. `model_path` accepts `.poly`, `.tet`
