@@ -1,0 +1,507 @@
+"""Command-line interface.
+
+The legacy invocation is preserved::
+
+    fe WR90 +f 1e10 +p 2 +poly AafeeQ
+
+Subcommands add discoverable entry points::
+
+    fe run WR90 +f 1e10 +p 2
+    fe sweep WR90 +fs 8e9 12e9 5
+    fe info WR90 --json
+    fe models
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Dict, List, Sequence, Tuple
+
+from .api import (
+    FormulationUnavailableError,
+    NotPortedError,
+    RunPlan,
+    dispatch,
+    info,
+    plan_run,
+)
+from .core.log import SolverLog
+from .core.options import Options, UsageError, parse_argv
+from .paths import data_dir, list_models
+
+COMMANDS = ("run", "sweep", "mesh", "sparam", "eigen", "info", "models")
+
+EXIT_OK = 0
+EXIT_USAGE = 1
+EXIT_NOT_PORTED = 2
+EXIT_IO = 3
+
+_SWITCHES_WITH_VALUE = ("--out", "--data")
+
+
+def _extract_switches(argv: Sequence[str]) -> Tuple[List[str], Dict[str, object]]:
+    """Pull command-level switches out of *argv*, leaving solver flags."""
+    rest: List[str] = []
+    switches: Dict[str, object] = {}
+    index = 0
+    tokens = list(argv)
+    while index < len(tokens):
+        token = tokens[index]
+        if token in (
+            "--json",
+            "--dry-run",
+            "--no-write",
+            "--remesh",
+            "--help",
+            "-h",
+        ):
+            switches[token.lstrip("-").replace("-", "_")] = True
+            index += 1
+            continue
+        matched = False
+        for name in _SWITCHES_WITH_VALUE:
+            if token == name:
+                if index + 1 >= len(tokens):
+                    raise UsageError(f"{name} requires a value")
+                switches[name[2:]] = tokens[index + 1]
+                index += 2
+                matched = True
+                break
+            if token.startswith(name + "="):
+                switches[name[2:]] = token.split("=", 1)[1]
+                index += 1
+                matched = True
+                break
+        if matched:
+            continue
+        rest.append(token)
+        index += 1
+    return rest, switches
+
+
+def _json_dump(payload: object) -> None:
+    print(json.dumps(payload, indent=2, sort_keys=False, default=str))
+
+
+def _error(message: str, code: int = EXIT_USAGE) -> int:
+    print(f"fe: {message}", file=sys.stderr)
+    return code
+
+
+def _is_null_rhs(exc: RuntimeError) -> bool:
+    """True for the assemblers' ``Null Right Hand Side`` abort.
+
+    Imported lazily: the command front end must not pull NumPy/SciPy in until
+    a command actually solves.
+    """
+    from .core.assemblers.errors import NullRightHandSideError
+
+    return isinstance(exc, NullRightHandSideError)
+
+
+def _null_rhs_abort(exc: RuntimeError) -> int:
+    """Reproduce ``main.cpp``'s abort for an empty right-hand side."""
+    print(f"### ERROR: {exc} ###")
+    return EXIT_USAGE
+
+
+def help_text() -> str:
+    return """fe — finite element solver for electromagnetics
+
+Usage:
+  fe <project> [frequency] [+flags]        legacy C++ invocation
+  fe run <project> [+flags]                run one frequency
+  fe sweep <project> +fs LF HF N           run a frequency sweep
+  fe mesh <project> [+poly_cmd ARGS]       mesh only
+  fe sparam <project> +f FREQ              extract S-parameters
+  fe eigen <project> [+n_modes N]          eigenmode analysis
+  fe info <project> [--json]               print model metadata
+  fe models [--json]               list models in data/
+
+Common flags:
+  +f FREQ              frequency in Hz (0 selects electrostatics)
+  +fs LF HF N          discrete frequency sweep
+  +formula NAME        em_av_fd | em_e_fd | em_ez_fd | em_e_tl_eig | em_v_qs |
+                       em_e_fd_dd | em_e_fd_nl | em_a_qs | em_dv_qs
+  +p N                 polynomial order (1-4)
+  +h N                 uniform mesh refinement level
+  +poly [CMD]          load .poly and mesh; CMD is passed to the mesher
+  +poly_cmd CMD        mesher switches (default: qAfeeQ for TetGen)
+  +volt BND V          voltage on a PerfectE boundary (repeatable)
+  +source F            constant source density for em_dv_qs
+  +flux BND UX UY [UZ] uniform flux vector on a boundary label (repeatable,
+                       em_dv_qs; unspecified boundaries have zero flux)
+  +cur BND I           entering current I on a conductor boundary (repeatable,
+                       em_a_qs; I normal entering current)
+  +direct              direct sparse solver (default)
+  +gmres TOL [RESTART]  iterative solver (Jacobi-preconditioned)
+  +mg                  p-multigrid-preconditioned iterative solve
+  +mg_damping D        damped-Jacobi factor, capped at 1/rho(D^-1 A)
+                       per level (default 0.4)
+  +mg_smoother NAME    jacobi (default), chebyshev, or sgs
+  +mg_sweeps N         pre/post smoothing sweeps per level (default 2)
+  +mg_min_dof N        systems below N unknowns stay direct (default 5000)
+  +dd N                domain decomposition into N subdomains
+  +nl H MAT KERR RELAX Kerr nonlinear harmonic balance
+  +n_modes N           number of eigenmodes to compute (eigen)
+  +ortho / -ortho      accepted for compatibility; no effect (eigen)
+  +shift F             user shift for eigenmode solver (eigen)
+  +tol T               ARPACK tolerance for eigenmode solver (eigen)
+  +eigsolver NAME      eigen solver path: auto, dense, arpack
+                       (arnoldi is a deprecated alias for arpack)
+  +einc Ex,Ey,Ez,kx,ky,kz  incident plane wave
+  +field               write VTK field data
+  +matlab [DIR]        dump the assembled system matrices (A.mm, B.mm) in
+                       Matrix Market format instead of solving; DIR defaults
+                       to the output directory, a leading '@' is stripped
+  +rad NT NP            write a radiation pattern
+  -sparam              disable S-parameter output
+  -tfe                 disable transfinite port elements
+  --dry-run            resolve and print the run plan without solving
+  --out DIR            output directory (mesh cache for `fe mesh`)
+  --no-write           `fe mesh`: report counts without writing a cache
+  --remesh             `fe mesh`: accepted; meshing always restarts from .poly
+
+Exit codes: 0 success, 1 usage error, 2 formulation not yet ported, 3 I/O error.
+"""
+
+
+# ── commands ────────────────────────────────────────────────────────────────
+
+
+def _cmd_models(switches: Dict[str, object]) -> int:
+    names = list_models()
+    if switches.get("json"):
+        rows = []
+        for name in names:
+            try:
+                model = info(name)
+                rows.append(
+                    {
+                        "name": name,
+                        "dimension": model.dimension,
+                        "formula": model.formula,
+                        "n_nodes": model.n_nodes,
+                        "n_boundaries": len(model.boundaries),
+                    }
+                )
+            except Exception as exc:  # pragma: no cover - corrupt model
+                rows.append({"name": name, "error": str(exc)})
+        _json_dump({"data_dir": str(data_dir()), "models": rows})
+    else:
+        for name in names:
+            print(name)
+    return EXIT_OK
+
+
+def _cmd_info(rest: Sequence[str], switches: Dict[str, object]) -> int:
+    if not rest:
+        return _error("info requires a model name")
+    rows = []
+    for name in rest:
+        try:
+            rows.append(info(name))
+        except FileNotFoundError as exc:
+            return _error(str(exc), EXIT_IO)
+    if switches.get("json"):
+        payload = rows[0].as_dict() if len(rows) == 1 else [r.as_dict() for r in rows]
+        _json_dump(payload)
+        return EXIT_OK
+
+    for model in rows:
+        dim = {2: "2-D", 3: "3-D"}.get(model.dimension, "?")
+        print(f"{model.name}  ({dim})")
+        print(f"  path:      {model.path}")
+        print(f"  formula:   {model.formula or '(none; CLI/default decides)'}")
+        counts = [f"nodes {model.n_nodes}"]
+        if model.n_segments:
+            counts.append(f"segments {model.n_segments}")
+        if model.n_faces:
+            counts.append(f"facets {model.n_faces}")
+        counts.extend([f"holes {model.n_holes}", f"regions {model.n_regions}"])
+        print("  counts:    " + ", ".join(counts))
+        if model.bbox:
+            low, high = model.bbox
+            print("  bbox:      " + ", ".join(f"{v:.6g}" for v in low)
+                  + " .. " + ", ".join(f"{v:.6g}" for v in high))
+        if model.solids:
+            print("  materials:")
+            for solid in model.solids:
+                print(
+                    f"    {solid.name:<16} epsr={solid.epsr:g} mur={solid.mur:g} "
+                    f"sigma={solid.sigma:g} tand={solid.tand:g} ({solid.material})"
+                )
+        if model.boundaries:
+            print("  boundaries:")
+            for boundary in model.boundaries:
+                modes = (
+                    f" modes={boundary.num_modes}"
+                    if boundary.type in ("WavePort", "LumpedPort")
+                    else ""
+                )
+                print(
+                    f"    {boundary.name:<16} label={boundary.label:<4} "
+                    f"{boundary.type}{modes}"
+                )
+    return EXIT_OK
+
+
+def _print_plan(plan: RunPlan) -> None:
+    opts = plan.options
+    source = "CLI" if opts.formula_explicit else (
+        "#Formula" if plan.model.formula else "default"
+    )
+    print(f"project:    {plan.project}")
+    print(f"model:      {plan.model.path}")
+    print(f"dimension:  {plan.model.dimension}")
+    print(f"assembly:   {plan.assembly}  ({source})")
+    print(f"command:    {plan.command}")
+    if plan.command == "sweep":
+        freqs = plan.frequencies or []
+        print(f"frequencies: {len(freqs)} points, {freqs[0]:.6g} .. {freqs[-1]:.6g} Hz")
+    else:
+        print(f"frequency:  {opts.freq:.6g} Hz")
+    solver = opts.solver
+    if opts.mg and solver == "direct":
+        solver = "gmres (p-multigrid)"
+    print(f"solver:     {solver}")
+    if opts.solver == "gmres" or opts.mg:
+        restart = f", restart {opts.gmres_restart}" if opts.gmres_restart else ""
+        tol = opts.toll if opts.toll > 0 else 1e-8
+        print(f"gmres:      tol {tol:g}{restart}")
+    if opts.mg:
+        damping = (
+            f"damping {opts.mg_damping:g}, "
+            if opts.mg_smoother == "jacobi"
+            else ""
+        )
+        print(
+            f"multigrid:  {opts.mg_smoother}, {damping}"
+            f"sweeps {opts.mg_sweeps}, min dof {opts.mg_min_dof}"
+        )
+    print(f"order:      p={opts.p_ord}, h={opts.h_ord}")
+    if opts.n_dd:
+        print(f"dd:         {opts.n_dd} subdomains ({opts.dd_preconditioner})")
+    if opts.nl:
+        print(
+            f"nonlinear:  {opts.n_harm} harmonics, material {opts.nl_mtrl_name}, "
+            f"kerr {opts.kerr:g}, relax {opts.relax:g}"
+        )
+    if opts.Vbnd:
+        values = ", ".join(f"{k}={v:g}" for k, v in opts.Vbnd.items())
+        print(f"voltages:   {values}")
+    if opts.source or opts.flux_bnd:
+        print(f"source:     {opts.source:g}")
+        for name, vector in opts.flux_bnd.items():
+            text = ", ".join(f"{value:g}" for value in vector)
+            print(f"flux:       {name} = ({text})")
+    if opts.einc:
+        print(
+            "einc:       E=({:g}, {:g}, {:g}) k=({:g}, {:g}, {:g})".format(
+                *opts.E, *opts.k
+            )
+        )
+    print(f"outputs:    sparam={opts.sparam} field={opts.field} tfe={opts.tfe}")
+    print(f"output dir: {plan.output_dir}")
+    print("status:     dry run (no solve)")
+
+
+def _execute(plan: RunPlan, switches: Dict[str, object]) -> int:
+    if switches.get("dry_run"):
+        if switches.get("json"):
+            _json_dump(plan.as_dict())
+        else:
+            _print_plan(plan)
+        return EXIT_OK
+    # Imported lazily so the phase-1 CLI does not depend on numerical modules.
+    log = SolverLog(plan.project, p_ord=plan.options.p_ord, h_ord=plan.options.h_ord)
+    log.header()
+    try:
+        result = dispatch(plan, log=log)
+    finally:
+        log.footer()
+    if result is not None:
+        print(result)
+    return EXIT_OK
+
+
+def _parse(rest: Sequence[str], switches: Dict[str, object]) -> Options:
+    options = parse_argv(rest)
+    if switches.get("json") and not switches.get("dry_run"):
+        # --json on run/sparam/eigen implies a plan dump in phase 1.
+        switches["dry_run"] = True
+    return options
+
+
+def _run_command(
+    rest: Sequence[str],
+    switches: Dict[str, object],
+    command: str,
+    validate=None,
+) -> int:
+    """Shared body of ``run``/``eigen``/``sweep``: plan, execute, map errors."""
+    if switches.get("help"):
+        print(help_text())
+        return EXIT_OK
+    try:
+        options = _parse(rest, switches)
+        if not options.name:
+            return _error(
+                f"{command} requires a project name; see `fe models`",
+                EXIT_USAGE,
+            )
+        if command == "eigen" and not options.formula_explicit:
+            options.assembly = "em_e_tl_eig"
+            options.formula_explicit = True
+        plan = plan_run(
+            options=options,
+            command=command,
+            data=switches.get("data"),
+        )
+        if switches.get("out"):
+            plan.output_dir = str(switches["out"])
+        if validate is not None:
+            message = validate(plan)
+            if message:
+                return _error(message)
+        return _execute(plan, switches)
+    except UsageError as exc:
+        return _error(str(exc))
+    except FileNotFoundError as exc:
+        return _error(str(exc), EXIT_IO)
+    except FormulationUnavailableError as exc:
+        # The original C++ parses the flag, then aborts with exit status 1.
+        return _error(str(exc), EXIT_USAGE)
+    except NotPortedError as exc:
+        return _error(str(exc), EXIT_NOT_PORTED)
+    except RuntimeError as exc:
+        if not _is_null_rhs(exc):
+            raise
+        return _null_rhs_abort(exc)
+    except ValueError as exc:
+        return _error(str(exc))
+
+
+def _cmd_run(rest: Sequence[str], switches: Dict[str, object], command: str = "run") -> int:
+    return _run_command(rest, switches, command)
+
+
+def _cmd_sweep(rest: Sequence[str], switches: Dict[str, object]) -> int:
+    def _requires_sweep(plan: RunPlan) -> str | None:
+        if plan.options.n_freqs <= 1:
+            return "sweep requires +fs <lf> <hf> <n> with n >= 2"
+        return None
+
+    return _run_command(rest, switches, "sweep", validate=_requires_sweep)
+
+
+def _cmd_mesh(rest: Sequence[str], switches: Dict[str, object]) -> int:
+    """Mesh one model from its ``.poly`` and write the ``.npz`` cache."""
+    if switches.get("help"):
+        print(help_text())
+        return EXIT_OK
+    try:
+        options = parse_argv(rest)
+        if not options.name:
+            return _error(
+                "mesh requires a project name; see `fe models`", EXIT_USAGE
+            )
+        from . import api
+
+        result = api.mesh(
+            options=options,
+            data=switches.get("data"),
+            out_dir=switches.get("out"),
+            write=not switches.get("no_write"),
+            dry_run=bool(switches.get("dry_run")),
+        )
+    except UsageError as exc:
+        return _error(str(exc))
+    except FileNotFoundError as exc:
+        return _error(str(exc), EXIT_IO)
+
+    if isinstance(result, RunPlan):
+        if switches.get("json"):
+            _json_dump(result.as_dict())
+        else:
+            _print_plan(result)
+        return EXIT_OK
+
+    if switches.get("json"):
+        _json_dump(result)
+        return EXIT_OK
+    if result.get("dimension") == 3:
+        print(
+            f"{result['model']}: {result['n_nodes']} nodes, "
+            f"{result['n_tetras']} tetrahedra, {result['n_faces']} faces, "
+            f"{result['n_edges']} edges (switches {result['switches']})"
+        )
+    else:
+        print(
+            f"{result['model']}: {result['n_nodes']} nodes, "
+            f"{result['n_faces']} triangles, {result['n_edges']} edges "
+            f"(switches {result['switches']})"
+        )
+    if result["cache"]:
+        print(f"cache: {result['cache']}")
+    return EXIT_OK
+
+
+# ── entry point ─────────────────────────────────────────────────────────────
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+
+    try:
+        rest, switches = _extract_switches(raw)
+    except UsageError as exc:
+        return _error(str(exc))
+
+    if not rest or switches.get("help"):
+        print(help_text())
+        return EXIT_OK
+
+    command = rest[0]
+    args = rest[1:]
+
+    if command in ("help", "-h", "--help"):
+        print(help_text())
+        return EXIT_OK
+    if command == "models":
+        return _cmd_models(switches)
+    if command == "info":
+        return _cmd_info(args, switches)
+    if command == "run":
+        return _cmd_run(args, switches, "run")
+    if command == "sweep":
+        return _cmd_sweep(args, switches)
+    if command == "mesh":
+        return _cmd_mesh(args, switches)
+    if command == "sparam":
+        return _cmd_run(args, switches, "sparam")
+    if command == "eigen":
+        return _cmd_run(args, switches, "eigen")
+
+    # Legacy: `fe <project> [frequency] +flags`.
+    try:
+        known = set(list_models())
+    except Exception:
+        known = set()
+    if (
+        command in known
+        or command.startswith(("+", "-"))
+        or command.endswith(".poly")
+        or Path(command).is_file()
+    ):
+        return _cmd_run(rest, switches, "run")
+
+    return _error(
+        f"unknown command or model {command!r}; run `fe help` or `fe models`"
+    )
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

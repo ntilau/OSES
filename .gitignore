@@ -1,0 +1,55 @@
+### OS / editors
+*.DS_Store
+.vscode/
+
+### Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.env
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+### Generated output files
+# 2D mesh caches are written locally by `fes mesh`; never commit them.
+data/*.h*.mat
+data/*.h*.mat.npz
+*.log
+*.o
+*.s*p
+# Bundled RFM example data is source, not generated output.
+!rfm/data/*.s2p
+# RFM regression fixtures are test source data.
+!rfm/regression/data/**/*.s*p
+*.fes
+*.sol
+*.vtk
+*.vtp
+*.png
+*.jpg
+*.bmp
+*_modes.txt
+*build/
+matrix_WR90.txt
+
+# ML / surrogate artifacts and mesh caches (generated, never committed)
+*.pt
+*.npz
+# RFM regression golden baseline is test source data.
+!rfm/regression/golden/*.npz
+fit.json
+
+# IDE / editor state
+.claude/
+.idea/
+
+# Build / test outputs
+dist/
+.coverage/
+htmlcov/
+
+# Large CST result artifacts (regenerate locally; never commit)
+data/*/Result/fd.fdp
+data/*/Result/*.m3t

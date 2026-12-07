@@ -1,0 +1,65 @@
+"""Formulation-specific assemblers ported from ``cpp/src/assemble_*.cpp``.
+
+Each module exposes one ``assemble_*`` function with the same pipeline as the
+reference C++: build the edge connectivity, number the DOFs, assemble the element
+matrices, apply the boundary conditions, build the transfinite-element port
+system, and solve.  The results are ordinary NumPy/SciPy objects so they can be
+inspected and compared against the golden corpus.
+
+The v0.1 C++ sources are frozen; the modules here are the replacement for them.
+"""
+
+from __future__ import annotations
+
+from .em_av_fd import AVSystem, assemble_em_av_fd
+from .em_e_fd import (
+    FDPort,
+    FDSystem,
+    assemble_em_e_fd,
+    compute_waveguide_modes,
+)
+from .em_e_fd_dd import assemble_em_e_fd_dd
+from .em_e_fd_eig import FDEigSystem, assemble_em_e_fd_eig
+from .em_e_fd_nl import assemble_em_e_fd_nl
+from .em_v_qs import QSSystem, assemble_em_v_qs, assemble_em_v_qs_3d
+from .em_a_qs import AQSystem, assemble_em_a_qs, assemble_em_a_qs_3d
+from .em_e_tl_eig import TLEigSystem, assemble_em_e_tl_eig
+from .em_et_fd import ETSystem, WavePort, assemble_em_et_fd
+from .em_ez_fd import TMzSystem, WavePort, assemble_em_ez_fd
+from .errors import NullRightHandSideError
+from .hdiv import (
+    MixedPoissonSystem,
+    assemble_mixed_poisson,
+    hdiv_boundary_dofs,
+    uniform_flux_dofs,
+)
+
+__all__ = [
+    "AQSystem",
+    "AVSystem",
+    "FDPort",
+    "FDSystem",
+    "FDEigSystem",
+    "MixedPoissonSystem",
+    "NullRightHandSideError",
+    "compute_waveguide_modes",
+    "QSSystem",
+    "TLEigSystem",
+    "TMzSystem",
+    "ETSystem",
+    "WavePort",
+    "assemble_em_a_qs",
+    "assemble_em_a_qs_3d",
+    "assemble_em_av_fd",
+    "assemble_em_e_fd",
+    "assemble_em_e_fd_dd",
+    "assemble_em_e_fd_eig",
+    "assemble_em_e_fd_nl",
+    "assemble_em_v_qs",
+    "assemble_em_e_tl_eig",
+    "assemble_em_et_fd",
+    "assemble_em_ez_fd",
+    "assemble_mixed_poisson",
+    "hdiv_boundary_dofs",
+    "uniform_flux_dofs",
+]

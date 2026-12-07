@@ -1,0 +1,270 @@
+"""Option parser tests."""
+
+import pytest
+
+from fe.core.options import (
+    UsageError,
+    cpp_stod,
+    cpp_stoull,
+    normalize_assembly,
+    normalize_solver,
+    parse_argv,
+)
+
+
+def test_improved_rejects_missing_values():
+    with pytest.raises(UsageError):
+        parse_argv(["WR90", "+f"])
+    with pytest.raises(UsageError):
+        parse_argv(["WR90", "+gmres"])
+    with pytest.raises(UsageError):
+        parse_argv(["WR90", "+nl", "3", "Kerr"])
+    with pytest.raises(UsageError):
+        parse_argv(["WR90", "+rad", "10"])
+    with pytest.raises(UsageError):
+        parse_argv(["WR90", "+einc", "1,0,0"])
+
+
+def test_frequency_sweep():
+    options = parse_argv(["WR90", "+fs", "1e9", "3e9", "5"])
+    assert options.l_freq == 1e9
+    assert options.h_freq == 3e9
+    assert options.n_freqs == 5
+    freqs = options.freqs()
+    assert freqs == [1e9, 1.5e9, 2e9, 2.5e9, 3e9]
+
+
+def test_frequency_sweep_follows_the_reference_linspace():
+    # ``eq_sys`` only tests ``n_freqs < 2``: a non-increasing range is still a
+    # sweep of ``n_freqs`` points, not a single frequency.
+    options = parse_argv(["WR90", "+l_freq", "3e9", "+h_freq", "1e9", "+n_freqs", "3"])
+    assert options.freqs() == [3e9, 2e9, 1e9]
+    # Below two frequencies the range is ignored and ``freq`` is repeated.
+    options = parse_argv(["WR90", "+f", "5e9", "+l_freq", "1e9", "+h_freq", "3e9"])
+    assert options.freqs() == [5e9]
+
+
+def test_gmres_with_restart():
+    options = parse_argv(["WR90", "+gmres", "1e-8", "30"])
+    assert options.solver == "gmres"
+    assert options.toll == 1e-8
+    assert options.gmres_restart == 30
+
+
+def test_multigrid_flags():
+    options = parse_argv(["WR90", "+mg"])
+    assert options.mg is True
+    assert options.mg_damping == 0.4
+    assert options.mg_sweeps == 2
+    assert options.mg_min_dof == 5000
+
+    options = parse_argv(["WR90", "-mg"])
+    assert options.mg is False
+
+
+def test_multigrid_tuning_flags():
+    options = parse_argv(
+        [
+            "WR90",
+            "+mg",
+            "+mg_damping",
+            "0.3",
+            "+mg_sweeps",
+            "4",
+            "+mg_smoother",
+            "jacobi",
+            "+mg_min_dof",
+            "100",
+        ]
+    )
+    assert options.mg is True
+    assert options.mg_damping == 0.3
+    assert options.mg_sweeps == 4
+    assert options.mg_smoother == "jacobi"
+    assert options.mg_min_dof == 100
+
+
+def test_solver_options_mapping():
+    from fe.core.multigrid import SolverOptions
+
+    direct = SolverOptions.from_options(parse_argv(["WR90"]))
+    assert direct.method == "direct"
+    assert direct.preconditioner == "none"
+
+    options = parse_argv(["WR90", "+mg", "+gmres", "1e-10", "40"])
+    mapped = SolverOptions.from_options(options)
+    assert mapped.method == "gmres"
+    assert mapped.preconditioner == "mg"
+    assert mapped.tol == 1e-10
+    assert mapped.restart == 40
+    assert mapped.damping == 0.4
+
+    spd = SolverOptions.from_options(options, spd=True)
+    assert spd.method == "cg"
+    assert spd.preconditioner == "mg"
+
+    tuned = parse_argv(["WR90", "+mg", "+mg_smoother", "chebyshev"])
+    assert SolverOptions.from_options(tuned).smoother == "chebyshev"
+    sgs = parse_argv(["WR90", "+mg", "+mg_smoother", "sgs"])
+    assert SolverOptions.from_options(sgs).smoother == "sgs"
+    assert SolverOptions.from_options(parse_argv(["WR90", "+mg"])).smoother == (
+        "jacobi"
+    )
+
+
+def test_nonlinear_parameters():
+    options = parse_argv(["WR90", "+nl", "3", "Kerr", "1e-10", "0.5"])
+    assert options.nl is True
+    assert options.n_harm == 3
+    assert options.nl_mtrl_name == "Kerr"
+    assert options.kerr == 1e-10
+    assert options.relax == 0.5
+
+
+def test_radiation_parameters():
+    options = parse_argv(["WR90", "+rad", "10", "20"])
+    assert options.rad is True
+    assert options.n_theta == 10
+    assert options.n_phi == 20
+
+
+def test_domain_decomposition():
+    options = parse_argv(["WR90", "+dd", "4"])
+    assert options.dd is True
+    assert options.dds is True
+    assert options.n_dd == 4
+
+
+def test_incident_wave_comma_and_token_forms():
+    comma = parse_argv(["WR90", "+einc", "1,0,0,0,0,1"])
+    tokens = parse_argv(["WR90", "+einc", "1", "0", "0", "0", "0", "1"])
+    assert comma.einc and tokens.einc
+    assert comma.E == [1.0, 0.0, 0.0]
+    assert comma.k == [0.0, 0.0, 1.0]
+    assert tokens.E == comma.E and tokens.k == comma.k
+
+
+def test_poly_command():
+    options = parse_argv(["WR90", "+poly", "AafeeQ", "+p", "2"])
+    assert options.poly is True
+    assert options.poly_cmd == "AafeeQ"
+    assert options.p_ord == 2
+
+
+def test_output_negation():
+    options = parse_argv(["WR90", "-sparam", "-tfe", "-field"])
+    assert options.sparam is False
+    assert options.tfe is False
+    assert options.field is False
+
+
+def test_power_and_href_aliases():
+    options = parse_argv(["WR90", "+pow", "2.5", "+href", "q__a__Y"])
+    assert options.power == 2.5
+    assert options.href_cmd == "q__a__Y"
+
+
+def test_voltage_repeatable():
+    options = parse_argv(["CapSense", "+volt", "Elec", "1", "+volt", "Gnd", "0"])
+    assert options.Vbnd == {"Elec": 1.0, "Gnd": 0.0}
+
+
+def test_hdiv_source_and_flux_flags():
+    options = parse_argv(
+        [
+            "ModelHeatEquation",
+            "+formula",
+            "em_dv_qs",
+            "+source",
+            "1.25",
+            "+flux",
+            "Right",
+            "1",
+            "0",
+            "+flux",
+            "Left",
+            "-1",
+            "0",
+        ]
+    )
+    assert options.assembly == "em_dv_qs"
+    assert options.source == 1.25
+    assert options.flux_bnd == {"Right": [1.0, 0.0], "Left": [-1.0, 0.0]}
+
+    three_d = parse_argv(["M", "+flux", "Top", "0", "0", "1", "+f", "0"])
+    assert three_d.flux_bnd == {"Top": [0.0, 0.0, 1.0]}
+    assert three_d.freq == 0.0
+
+    with pytest.raises(UsageError):
+        parse_argv(["M", "+flux", "Right", "1"])
+    with pytest.raises(UsageError):
+        parse_argv(["M", "+source"])
+
+
+def test_hdiv_legacy_spelling():
+    options = parse_argv(
+        ["ModelHeatEquation", "+formula", "em_dv_qs", "+source", "2",
+         "+flux", "Right", "0", "1"]
+    )
+    assert options.assembly == "em_dv_qs"
+    assert options.source == 2.0
+    assert options.flux_bnd == {"Right": [0.0, 1.0]}
+
+
+def test_unknown_flags_are_preserved():
+    options = parse_argv(["WR90", "+custom", "value", "+mystery"])
+    assert options.extra["custom"] == "value"
+    assert options.extra["mystery"] == "1"
+
+
+def test_negative_numeric_value_is_a_value():
+    options = parse_argv(["WR90", "+Ex", "-1"])
+    assert options.einc is True
+    assert options.E[0] == -1.0
+
+
+def test_positional_frequency_warns_and_is_honored():
+    with pytest.warns(DeprecationWarning):
+        options = parse_argv(["WR90", "1e10", "+p", "2"])
+    assert options.freq == 1e10
+    assert options.positional_freqs == [1e10]
+
+
+def test_explicit_formula_disables_file_formula():
+    options = parse_argv(["BilatFilter", "+formula", "em_e_fd"])
+    assert options.formula_explicit is True
+    assert options.assembly == "em_e_fd"
+    options2 = parse_argv(["BilatFilter", "+formula", "em_e_fd"])
+    assert options2.formula_explicit is True
+
+
+def test_matlab_flag():
+    options = parse_argv(["WR90", "+matlab"])
+    assert options.matlab is True
+    assert options.sparam is False
+    assert options.matlab_dir is None
+
+    options = parse_argv(["WR90", "+matlab", "@../FESOld/"])
+    assert options.matlab is True
+    assert options.sparam is False
+    assert options.matlab_dir == "../FESOld/"
+
+    options = parse_argv(["WR90", "+matlab", "/tmp/mats", "+p", "3"])
+    assert options.matlab_dir == "/tmp/mats"
+    assert options.p_ord == 3
+
+
+def test_normalize_helpers():
+    assert normalize_assembly("EM_EZ_FD") == "em_ez_fd"
+    assert normalize_assembly("em_e_fd_schur") == "em_e_fd_dd"
+    assert normalize_assembly("nonsense") == "em_e_fd"
+    assert normalize_solver("GMRES") == "gmres"
+    assert normalize_solver("bogus") == "direct"
+
+
+def test_cpp_numeric_conversions():
+    assert cpp_stod("1e10junk") == 1e10
+    assert cpp_stod("abc") == 0.0
+    assert cpp_stod(" -2.5") == -2.5
+    assert cpp_stoull("3.9") == 3
+    assert cpp_stoull("abc") == 0

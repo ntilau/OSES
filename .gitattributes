@@ -1,0 +1,3 @@
+# Binary mesh caches must never be line-ending-converted.
+*.mat binary
+*.npz binary

@@ -1,0 +1,144 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+ElectroSoft is a Python prototyping framework for computational electromagnetics:
+a 2D/3D finite element solver built on the E-field formulation with H(curl)
+conforming elements. It provides S-parameter extraction, eigenmode analysis,
+electrostatics, incident plane waves, and far-field radiation patterns.
+
+It is the Python port of the computational electromagnetics (CEM) codes from the
+ElectroSoft start-up.
+
+## Essential commands
+
+The repo ships a venv at `.venv` (created by `./configure` / `make setup`).
+Activate it once so `python`, `pytest`, and `ruff` work directly:
+
+```bash
+source .venv/bin/activate
+```
+
+Without activating, prefix every command with `.venv/bin/python -m`. This
+sandbox has no `python` on PATH, so outside the venv use `python3` or
+`.venv/bin/python`.
+
+| Task | Command |
+|------|---------|
+| Setup (venv + editable install) | `make setup`  (same as `./configure`) |
+| Run full test suite | `make test` (`pytest tests/ -v`) or `pytest -q` (CI equivalent) |
+| Run a single test | `pytest tests/test_drivers.py::test_matlab_mode_dumps_system_matrices -v` |
+| Run one test file | `pytest tests/test_em_et_fd.py -q` |
+| Lint | `ruff check fe tools tests mm po rfm setup.py` |
+| Run CLI (one frequency) | `python -m fe run WR90 +f 1e10 +poly +p 2` |
+| Legacy CLI spelling | `python -m fe WR90 1e10 +poly +p 2` |
+| Dry-run (plan only, no solve) | `python -m fe run WR90 +f 1e10 --dry-run` |
+| List / inspect models | `python -m fe models` / `python -m fe info WR90 [--json]` |
+| Build native meshers (Triangle / TetGen) | `python tools/build_triangle.py && python tools/build_tetgen.py` |
+
+`make setup` installs `ruff` (it is in the shipped `.venv`); CI also installs it
+explicitly. `ruff.toml` currently selects only correctness rules
+(`E9`, `F63`, `F7`, `F82`), so stylistic modernization is not gated.
+
+CLI subcommands: `run`, `sweep`, `mesh`, `sparam`, `eigen`, `info`, `models`
+(legacy positional form is kept). Exit codes: `0` success, `1` usage error,
+`2` formulation not ported, `3` I/O error. The default parser also
+implements flags the C++ documentation lists but never applied (`+gmres`,
+`+nl`, `+rad`, `+dd`, `+einc`, `+fs`) and the `+tfe`/`+sparam` output controls.
+
+## High-level architecture
+
+**Call path (the only numerical path — read `README.md` "Architecture" before
+touching it):**
+
+- **`fe/cli.py`** (`main()`) dispatches subcommands and parses `+flags` via
+  `fe/core/options.py` (`parse_argv`, `Options`, `ASSEMBLY_TYPES`,
+  `normalize_assembly`). Unknown formulation names silently fall back to
+  `em_e_fd`, matching the C++ behavior.
+- **`fe/api.py`** builds a `RunPlan` (`plan_run`), resolves the formulation
+  (`effective_assembly`: explicit CLI flag wins, else the `.poly` `#Formula`
+  tag), validates (`_validate`: order 1–4; `em_ez_fd`/`em_et_fd` are 2D only;
+  `em_v_qs` requires `+f 0`), then `dispatch()` looks up `fe.api.DRIVERS`,
+  populated lazily by `fe.drivers.install()`.
+- A formulation with no registered driver raises `NotPortedError`; `em_a_qs`
+  (Phase 14) has a registered driver solving the magnetostatic vector-potential
+  Poisson equation `∇·∇A = J` with currents on conductors via `+cur <bnd> <I>`.
+- **Drivers** (`fe/drivers.py`) mesh, assemble, solve, then hand results to
+  `fe/post/` writers (VTK, Touchstone `.sNp`).
+- **Assemblers** (`fe/core/assemblers/`) plus reference kernels (`shape`,
+  `shape3d`, `shape_hdiv`, `quadrature`, `quadrature_tables3d`,
+  `element_matrix`, `dof`) and the mesh backends.
+
+The `eigen` subcommand selects `em_e_tl_eig` when no formulation flag is given.
+For a 3D model it delegates to the waveport eigenmode path; for a 2D model it
+solves the cross-section eigenproblem.
+
+**Formulation map** (`fe/api.py` `FORMULATION_PHASE`):
+`em_ez_fd`=2, `em_e_fd`=6, `em_e_tl_eig`=7, `em_e_fd_eig`=7,
+`em_et_fd`=8, `em_e_fd_dd`=9, `em_e_fd_nl`=10, `em_v_qs`=11,
+`em_av_fd`=12, `em_dv_qs`=13, `em_a_qs`=14.
+
+Registered drivers: `em_av_fd`, `em_ez_fd`, `em_e_fd`, `em_e_fd_dd`,
+`em_e_fd_eig`, `em_e_fd_nl`, `em_e_tl_eig`, `em_et_fd`, `em_v_qs`, `em_dv_qs`, `em_a_qs`. Note `em_e_fd_eig` is
+registered but absent from `ASSEMBLY_TYPES`, so it is reachable programmatically
+(and by tests), not through `+formula`.
+
+**2D formulations.** `em_ez_fd` is scalar TMz Helmholtz; `em_et_fd` is the
+transverse-E H(curl) solver using in-plane vector edge elements and TFE ports;
+`em_e_tl_eig` computes cross-section modes. `em_v_qs` uses nodal P1 triangles
+(polynomial order is ignored, matching the C++). `em_a_qs` solves the
+magnetostatic vector-potential Poisson equation `∇·∇A = J` with currents on
+conductors via `+cur <bnd> <I>`.
+
+**3D formulations.** `em_e_fd` is the verified E-field curl-curl path.
+`em_av_fd` is the A–V (H(curl) × H(grad)) gauge-projected formulation.
+`em_e_fd_eig` computes PEC cavity resonances from `S x = λ T x`.
+`em_e_fd_dd`/`em_e_fd_nl` add domain decomposition and Kerr harmonic balance.
+`em_dv_qs` is a Python-only mixed Poisson extension (RT0×P0 / RT1×P1).
+
+**Solvers** (`fe/core/multigrid.py`): direct SuperLU is the default;
+`+gmres` selects Jacobi-preconditioned GMRES and `+mg` selects a p-multigrid
+V-cycle on the nested p-levels, with direct fallback. Coarse operators are
+leading principal submatrices (injection transfer); no mesh hierarchy is built.
+
+**Mesh and model resolution** (`fe/paths.py`): `FE_ROOT` overrides the repo
+root and `FE_DATA` the model directory. `model_path` accepts `.poly`, `.tet`
+(CST), `.hfss` (an HFSS project directory), or a project directory; inside a
+directory it searches recursively and takes the shallowest mesh, so CST exports
+with the mesh under `Result/` still resolve. `list_models` includes such nested
+project directories. `FE_TRIANGLE` / `FE_TETGEN_LIB` override native library
+discovery.
+
+**Mesh pipeline:** models live in `data/`; `#Formula` selects the formulation.
+Triangle meshes 2D and writes an `.npz` cache next to the `.poly`; TetGen
+meshes 3D on every run and never caches (matching the ElectroSoft C++ software). Native
+mesher sources are git submodules under `dep/triangle` and `dep/tetgen`, not
+vendored binaries.
+
+**Bundled modules** (independent of the FEM pipeline, AGPL-3.0 licensed, core
+deps only): `mm` (modal matching), `po` (near-field → far-field Huygens/Kottler
+transforms), `rfm` (Touchstone I/O, Vector Fitting, pole-residue macromodels,
+passivity). Each has its own README and suite under `tests/`.
+
+## Repository conventions
+
+- Angles in radians for numerical solvers; degrees for excitation helpers
+  (relevant to `po`).
+- Surface patches must be closed with outwardly directed normals for
+  Huygens/Kottler integrals (`po`).
+- `.poly` format: TetGen PLC sections plus custom trailing sections; `#Regions`
+  (alias `#Solids`) materials match mesh region attributes by line order;
+  `#Boundaries` carries the boundary label.
+- Do not add per-package license copies — ElectroSoft and the bundled `mm`,
+  `po`, `rfm` packages are licensed under AGPL-3.0 (root `LICENSE`).
+- `docs/projects.md` and the epilogue printed by `configure` still mention
+  `fe.projects`, which no longer exists in the tree; treat those references as
+  stale.
+
+## Testing
+
+`pytest.ini` sets `testpaths = tests`, `pythonpath = .`, and markers `slow`,
+`triangle`, `tetgen`, `regression`. Tests marked `triangle`/`tetgen` are
+skipped unless the matching shared library is available (see
+`tests/conftest.py`). Mesh caches (`*.npz`) and generated output are
+gitignored. The suite currently collects ~720 tests.
