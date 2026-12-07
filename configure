@@ -33,6 +33,12 @@ if [ ! -d "$VENV" ]; then
     "$PYTHON" -m venv "$VENV"
 fi
 
+# 1b. Initialize submodules so vendored mesh sources are always available.
+if [ -d "$HERE/dep" ] && ! ls "$HERE/dep/triangle/triangle.cpp" "$HERE/dep/tetgen/tetgen.cxx" >/dev/null 2>&1; then
+    echo "Initializing submodules ..."
+    git -C "$HERE" submodule update --init >/dev/null 2>&1 || true
+fi
+
 # 2. Install package
 echo "Installing package ..."
 "$VENV/bin/python" -m pip install --quiet --upgrade pip
@@ -63,7 +69,7 @@ fi
 # 4. Verify
 echo "Verifying installation ..."
 "$VENV/bin/python" -c "
-from fes import constants
+from fe import constants
 print(f'ElectroSoft OK')
 try:
     import torch; print(f'  torch {torch.__version__}')
@@ -74,20 +80,6 @@ except: pass
 "
 
 # 5. Check for mesh data
-echo ""
-if [ -d "$HERE/data" ] && ls "$HERE/data"/*.poly &>/dev/null 2>&1; then
-    echo "Mesh files:  found in data/"
-else
-    echo "Mesh files:  none (generate with 'fes mesh <model>' or download separately)"
-fi
-
-# 6. Initialize submodules if the vendored sources aren't present yet.
-if [ -d "$HERE/dep" ] && ! ls "$HERE/dep/triangle/triangle.cpp" "$HERE/dep/tetgen/tetgen.cxx" >/dev/null 2>&1; then
-    echo "Initializing submodules ..."
-    git -C "$HERE" submodule update --init >/dev/null 2>&1 || true
-fi
-
-# 7. Build native mesh libraries (Triangle / TetGen) if vendored
 if [ -d "$HERE/dep/triangle" ] && [ -f "$HERE/tools/build_triangle.py" ]; then
     echo "Building Triangle mesh library ..."
     if "$VENV/bin/python" "$HERE/tools/build_triangle.py" >/dev/null 2>&1; then
@@ -105,13 +97,20 @@ if [ -d "$HERE/dep/tetgen" ] && [ -f "$HERE/tools/build_tetgen.py" ]; then
     fi
 fi
 
+# 6. Check for mesh data
+echo ""
+if [ -d "$HERE/data" ] && ls "$HERE/data"/*.poly &>/dev/null 2>&1; then
+    echo "Mesh files:  found in data/"
+else
+    echo "Mesh files:  none (generate with 'python -m fe mesh <model>' or download separately)"
+fi
+
 # Verify at least one project can import
 PYVER="$("$VENV/bin/python" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
 echo "Python:      $PYVER"
-echo "Package:     ElectroSoft (import package: fes)"
+echo "Package:     ElectroSoft (import package: fe)"
 echo ""
 echo "Quick test:  $VENV/bin/python -m pytest tests/ -v"
-echo "Run FDFD:    $VENV/bin/python -c 'from fes.projects import run_waveguide; run_waveguide()'"
-echo "Run DNN-GP:  $VENV/bin/python -c 'from fes.projects import bilateral_filter_dnngp; print(\"import OK\")'"
+echo "Run FDFD:    $VENV/bin/python -m fe run WR90 +f 1e10 +poly +p 2"
 echo ""
 echo "=== done ==="
