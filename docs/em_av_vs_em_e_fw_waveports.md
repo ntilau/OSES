@@ -46,7 +46,7 @@ where `numt` = port vector DoFs and `numz` = port scalar DoFs. They diverge in h
 * default `solver="auto"` → shift-invert ARPACK on `S/shift - T`, shift `-kk*maxepsr*maxmur`
 * `solver="dense"` → full dense generalized eigensolve (`scipy.linalg.eig`), bit-comparable with the reference C++ binary
 
-Modes are post-processed by `postprocess_modes` (port_pencil.py): propagation constant, `kc`, cutoff, ordered **TE10-first**. `mode_lambda = kc^2 - kk` (the pencil eigenvalue) is stored separately. **`mode_beta` now uses the gamma convention** (`gamma = alpha + j*beta_phys`): propagating modes have purely imaginary `mode_beta` (e.g. `0 + 158.33j` for TE10 at 10 GHz on WR90), evanescent modes have purely real `mode_beta` (e.g. `175.51 + 0j`). This matches `em_av_fw` and the reference C++ `Eigen.cpp` `ModeBeta = sqrt(lambda)`.
+Modes are post-processed by `postprocess_modes` (port_pencil.py): propagation constant, `kc`, cutoff, ordered **TE10-first**. `mode_lambda = kc^2 - kk` (the pencil eigenvalue) is stored separately. **`mode_beta` now uses the gamma convention** (`gamma = alpha + j*beta_phys`): propagating modes have purely imaginary `mode_beta` (e.g. `0 + 158.33j` for TE10 at 10 GHz on WR90), evanescent modes have purely real `mode_beta` (e.g. `175.51 + 0j`). This matches `em_av_fw` and the reference `ModeBeta = sqrt(lambda)`.
 
 ### em_av_fw — dense generalized eig, no Schur complement
 
@@ -80,7 +80,7 @@ Both assemblers replace the port's vector DoFs with `num_modes` modal DoFs and l
 
 ### meig weight
 
-* **`em_e_fw`**: `sqrt_beta = sqrt(j*k0*Z/power / reference_mode_beta(mode_lambda[m]))` — uses `mode_lambda = kc^2 - kk` (the pencil eigenvalue), **not** the physical `beta`. This matches the reference C++ (`AssLin.cpp` uses `ModeBeta = sqrt(lambda)` from Eigen.cpp).
+* **`em_e_fw`**: `sqrt_beta = sqrt(j*k0*Z/power / reference_mode_beta(mode_lambda[m]))` — uses `mode_lambda = kc^2 - kk` (the pencil eigenvalue), **not** the physical `beta`. This matches the reference (`ModeBeta = sqrt(lambda)`).
 * **`em_av_fw`**: `sqrt_beta = sqrt(j*k0*impedance*power / mode_beta[m])` — uses the physical propagation constant `mode_beta`.
 
 ### macoeff / b_exc

@@ -1,7 +1,6 @@
 """Per-element matrices in the v0.1 C++ conventions.
 
-Line-by-line port of the first two ``ele_mat`` constructors in
-``cpp/src/element_matrix.cpp``:
+Line-by-line port of the first two ``ele_mat`` constructors:
 
 * the three-dimensional H(curl) bulk element, which produces the stiffness
   ``S``, the mass ``T`` and the conductivity term ``Z``;
@@ -376,8 +375,7 @@ def einc_face_vector(
 ) -> np.ndarray:
     """Incident-plane-wave right-hand-side vector for one radiation face.
 
-    Line-by-line port of the third ``ele_mat`` constructor in
-    ``cpp/src/element_matrix.cpp``.  The returned ``(numv,)`` vector is the
+    Line-by-line port of the third ``ele_mat`` constructor.  The returned ``(numv,)`` vector is the
     face integral ``Nv^T E_inc`` that ``assemble_em_e_fw`` adds to ``B`` with
     an extra ``i k0`` factor.
 

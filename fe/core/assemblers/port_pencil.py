@@ -14,7 +14,7 @@ ascending cutoff wavenumber, and B-orthonormalize the mode vectors.  Keeping
 the code here gives the two formulations one source of truth.
 
 The implementation mirrors the reference C++ ``compute_waveport_modes``:
-a shift-invert ARPACK solve with a dense fallback, then the ``AssLin.cpp``
+a shift-invert ARPACK solve with a dense fallback, then the
 normalization ``ModeVec = V @ inv(sqrt(V^T B V))``.
 """
 
@@ -328,11 +328,11 @@ def solve_reduced_pencil(
 def reference_mode_beta(lam) -> np.ndarray:
     """The reference's ``ModeBeta``: ``sqrt(kc^2 - k0^2)`` with its branch.
 
-    ``Eigen.cpp`` stores ``modeBeta = sqrt(d)`` where ``d`` is the reduced
-    pencil eigenvalue ``lambda = kc^2 - k0^2``.  For a propagating mode
+    The reference implementation stores ``modeBeta = sqrt(d)`` where ``d`` is the
+    reduced pencil eigenvalue ``lambda = kc^2 - k0^2``.  For a propagating mode
     ``lambda < 0`` so the result is ``+1j*beta``; for an evanescent mode
     ``lambda > 0`` it is the real attenuation constant.  The TFE reduction
-    (``AssLin.cpp``) feeds this quantity -- not the physical propagation
+    feeds this quantity -- not the physical propagation
     constant -- into ``sqrtBeta = sqrt(i*k0*Z0*power/ModeBeta)``, so callers
     that reproduce the reference must use it.
 
@@ -426,7 +426,7 @@ def postprocess_modes(
         lam = lam[perm]
         vectors = vectors[:, perm]
 
-    # B-orthonormalisation matching C++ (AssLin.cpp line 342-343):
+    # B-orthonormalisation:
     #   ModeVec = V[:numt,:] @ inv(sqrt(V.st() * B * V))
     # where sqrt is the matrix square root and .st() is the plain transpose
     # (not conjugate).  Using V^T B_schur V (complex symmetric) matches the

@@ -107,9 +107,8 @@ class FDPort:
     shift: float
     impedance: float = 0.0
     #: Selected reduced-pencil eigenvalues ``kc^2 - k0^2``, in the same order as
-    #: *mode_beta*.  The reference's TFE reduction uses ``sqrt(mode_lambda)``
-    #: (``Eigen.cpp``'s ``ModeBeta``), which is not the physical propagation
-    #: constant stored in *mode_beta*.
+    #: *mode_beta*.  The reference's TFE reduction uses ``sqrt(mode_lambda)``,
+    #: which is not the physical propagation constant stored in *mode_beta*.
     mode_lambda: np.ndarray = field(
         default_factory=lambda: np.zeros(0, dtype=complex)
     )
@@ -487,7 +486,6 @@ def _port_modes(
 
     # Convert from beta_phys (real for propagating) to the gamma convention
     # (imaginary for propagating): gamma = sqrt(kc^2 - k0^2) = sqrt(mode_lambda).
-    # This matches em_av_fw and the reference C++ Eigen.cpp ModeBeta.
     gamma = np.sqrt(mode_lambda)
     g_real = np.abs(gamma.real)
     g_imag = np.abs(gamma.imag)
@@ -848,8 +846,8 @@ def _reduce_and_solve(
         else:
             impedance = Z0
         for m in range(port.n_modes):
-            # AssLin.cpp uses ``ModeBeta = sqrt(lambda)`` here (Eigen.cpp),
-            # not the physical propagation constant stored in mode_beta.
+            # Uses ``ModeBeta = sqrt(lambda)``, not the physical propagation
+            # constant stored in mode_beta.
             sqrt_beta = np.sqrt(
                 complex(0.0, k0 * impedance * power)
                 / reference_mode_beta(port.mode_lambda[m])
@@ -866,7 +864,8 @@ def _reduce_and_solve(
     for port in result.ports:
         wp_ids = np.concatenate([wp_ids, np.asarray(port.mode_vecdof, dtype=np.int64)])
 
-    # Step 1: zero the diagonal.  The C++ reference (AssLin.cpp lines 443-446)
+    # Step 1: zero the diagonal.  The reference implementation saves the
+    # diagonal to Adiag, then zeroes it in sys->A.
     # saves the diagonal to Adiag, then zeroes it in sys->A.  Attred1 (used for
     # top_left) reads from the zeroed matrix; Attred2 (which would add back the
     # diagonal and transpose) is computed but discarded.  So a_wp has ZERO
@@ -895,7 +894,7 @@ def _reduce_and_solve(
     # add transposed entries C++ does not have.
     wnum = int(wp_ids.size)
 
-    # C++ (AssLin.cpp lines 448-452) computes:
+    # The reference computes:
     #   Attred1 = Meig * (A_zeroed[WPids,WPids] + A_zeroed[WPids,WPids]^T
     #                   + Adiag[WPids,WPids]) * Meig^T
     #   = Meig * _full_symmetric(A[WPids,WPids]) * Meig^T
@@ -905,7 +904,7 @@ def _reduce_and_solve(
     a_wp_orig = matrix[np.ix_(wp_ids, wp_ids)].toarray()
     a_wp = a_wp_orig + a_wp_orig.T - np.diag(np.diag(a_wp_orig))
 
-    # C++ (AssLin.cpp lines 464-466) computes:
+    # The reference computes:
     #   Atired1 = Meig * A_zeroed[WPids, nnWPids]
     # Reading one triangle only.  Since wp_ids and nonwave_ids are interleaved
     # (not all port DOFs precede all interior DOFs), reading one triangle would
@@ -914,7 +913,7 @@ def _reduce_and_solve(
     a_wp_nn = matrix[np.ix_(wp_ids, nonwave_ids)].toarray()
     a_wp_nn += matrix[np.ix_(nonwave_ids, wp_ids)].T.toarray()
 
-    # TFE modal reduction.  The C++ reference (AssLin.cpp, lines 448-454) computes:
+    # TFE modal reduction.  The reference computes:
     #   Attred1 = Meig * A_zeroed[WPids, WPids]          (one triangle only!)
     #   Anew[0:wpn, 0:wpn] = lower_triangle(Attred1 * Meig^T) + MAcoeff
     #   Atired1 = Meig * A_zeroed[WPids, nnWPids]

@@ -22,7 +22,7 @@ ascending cutoff wavenumber and reported as
 
 ``TLEigSystem.mode_beta`` stores ``beta + 1j*alpha`` (the waveport
 convention: real part is propagation, imaginary part attenuation).  The mode
-vectors are B-orthonormalized exactly as in ``AssLin.cpp``
+vectors are B-orthonormalized exactly as in the reference implementation
 
 .. math::
 

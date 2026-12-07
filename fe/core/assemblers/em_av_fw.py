@@ -1114,7 +1114,7 @@ def _reduce_and_solve(
 
     # ── Step 2: extract the port blocks from the ORIGINAL matrix ─────────
     # Read a_wp from the original matrix (diagonal intact) and expand to full
-    # symmetric form, exactly as em_e_fw does (C++ AssLin.cpp lines 448-452).
+    # symmetric form, exactly as em_e_fw does.
     wnum = int(wp_ids.size)
     a_wp_orig = matrix[np.ix_(wp_global, wp_global)].toarray()
     a_wp = a_wp_orig + a_wp_orig.T - np.diag(np.diag(a_wp_orig))

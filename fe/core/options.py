@@ -1,7 +1,6 @@
 """Command-line option handling.
 
-This module preserves the C++ solver's ``+flag value`` grammar and reproduces
-``cpp/src/option.cpp`` exactly.  The parser also implements the flags that the
+This module preserves the C++ solver's ``+flag value`` grammar.  The parser also implements the flags that the
 C++ usage text documents but whose generic one-token parser never actually
 applied (``+gmres``, ``+nl``, ``+rad``, ``+dd``, ``+einc``, ``+fs``), plus the
 output controls ``+tfe``/``+sparam``.

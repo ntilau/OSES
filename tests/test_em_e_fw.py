@@ -52,7 +52,7 @@ def test_port_eigenpairs_skip_the_scalar_static_mode() -> None:
 
 
 def test_reference_mode_beta_matches_the_cpp_branch() -> None:
-    """``Eigen.cpp`` stores ``ModeBeta = sqrt(kc^2 - k0^2)``, not beta.
+    """The reference stores ``ModeBeta = sqrt(kc^2 - k0^2)``, not beta.
 
     A propagating mode has a negative pencil eigenvalue, so the reference's
     ``ModeBeta`` is ``+1j*beta``; an evanescent mode's eigenvalue is positive

@@ -1,4 +1,4 @@
-"""Field export ported from ``cpp/src/field.cpp``.
+"""Field export.
 
 The original ``field`` class is constructed by ``post_processor::save_data``
 when ``+field`` is given.  It writes ``<name>_<freq>.vtk``:
