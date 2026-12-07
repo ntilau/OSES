@@ -248,6 +248,7 @@ class SolverOptions:
     post_sweeps: int = 2
     min_dof: int = 5000
     direct_fallback: bool = True
+    mxd: bool = False               # single-precision factor + iterative refinement
 
     @classmethod
     def from_options(cls, options, *, spd: bool = False) -> "SolverOptions":
@@ -270,6 +271,7 @@ class SolverOptions:
             post_sweeps=sweeps,
             min_dof=int(getattr(options, "mg_min_dof", 5000)),
             direct_fallback=True,
+            mxd=bool(getattr(options, "mxd", False)),
         )
 
     def direct(self) -> "SolverOptions":
@@ -549,9 +551,54 @@ class PMultigridPreconditioner:
 # ── direct and Krylov solves ────────────────────────────────────────────────
 
 
-def direct_solve(matrix, rhs) -> np.ndarray:
+#: Mixed precision (``+mxd``): number of iterative-refinement sweeps.
+_MXD_REFINE = 5
+#: Stop refining once the relative residual is below this tolerance.
+_MXD_REFINE_TOL = 1e-10
+
+
+def mixed_precision_solve(
+    lu_sp,
+    matrix: sp.spmatrix,
+    rhs: np.ndarray,
+    *,
+    refine: int = _MXD_REFINE,
+    tol: float = _MXD_REFINE_TOL,
+) -> np.ndarray:
+    """Solve ``matrix @ x = rhs`` with a single-precision LU plus refinement.
+
+    *lu_sp* factors ``matrix.astype(complex64)``.  The first solve runs in
+    single precision; each sweep computes the double-precision residual
+    ``rhs - matrix @ x``, solves the correction in single precision with the
+    cached LU, and accumulates in double precision.  *rhs* may hold one or
+    several right-hand sides.
+    """
+    rhs = np.asarray(rhs, dtype=np.complex128)
+    if rhs.ndim == 1:
+        rhs = rhs[:, None]
+        one_rhs = True
+    else:
+        one_rhs = False
+    x = lu_sp.solve(np.asarray(rhs, dtype=np.complex64)).astype(np.complex128)
+    scale = float(np.linalg.norm(rhs))
+    for _ in range(refine):
+        residual = rhs - matrix @ x
+        if float(np.linalg.norm(residual)) <= tol * max(scale, 1e-300):
+            break
+        correction = lu_sp.solve(
+            np.asarray(residual, dtype=np.complex64)
+        ).astype(np.complex128)
+        x = x + correction
+    return x[:, 0] if one_rhs else x
+
+
+def direct_solve(matrix, rhs, *, mxd: bool = False) -> np.ndarray:
     """SuperLU factorisation and solve (the default path)."""
-    lu = spla.splu(sp.csc_matrix(matrix))
+    matrix = sp.csc_matrix(matrix)
+    if mxd and np.issubdtype(matrix.dtype, np.complexfloating):
+        lu = spla.splu(matrix.astype(np.complex64))
+        return mixed_precision_solve(lu, matrix, rhs)
+    lu = spla.splu(matrix)
     return lu.solve(np.asarray(rhs))
 
 
@@ -728,7 +775,8 @@ def solve_linear_system(
     size = int(matrix.shape[0])
 
     def direct(reason: Optional[str] = None):
-        return direct_solve(matrix, rhs), {
+        mxd = bool(opts is not None and getattr(opts, "mxd", False))
+        return direct_solve(matrix, rhs, mxd=mxd), {
             "method": "direct",
             "preconditioner": "none",
             "iterations": 0,
@@ -739,6 +787,7 @@ def solve_linear_system(
             "seconds": time.perf_counter() - started,
             "levels": [],
             "sizes": [size],
+            "mxd": mxd,
         }
 
     if opts is None or opts.method == "direct":

@@ -137,6 +137,16 @@ domain decomposition for the 3D curl-curl problem, with two solve modes
   `solver_stats` reports `method: "dd_krylov"`, `preconditioner`,
   `iterations`, `residual`, `converged`, `tol`, `n_dd`, `n_interface`,
   `n_interior`.
+- **Mixed-precision direct** (`+mxd`): factor in single precision with
+  SuperLU and recover double precision by iterative refinement.  Applies to
+  the monolithic reduced-system direct solve (when `+dd` is absent) and to
+  both DD paths — the Krylov block factorisations and the direct Schur
+  interior blocks.  The SuperLU factors are `complex64`; refinement uses the
+  double-precision residual (relative tolerance `1e-10`).  On MagicT
+  (10 GHz) the monolithic direct solve went from 114.7 s to 63.9 s at order 2
+  (accurate to `6e-14`) and 1.7 s to 1.2 s at order 1 (`7e-11`); DD direct
+  Schur at order 1 was ~18% slower.  Peak memory is not necessarily lower
+  because refinement keeps the double-precision matrix — measure.
 
 With `n_dd == 1` (the default) both modes reduce to the same direct reduced
 solve as plain `em_e_fw`. Port modal DOFs are never partitioned; PerfectE

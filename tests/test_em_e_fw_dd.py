@@ -239,6 +239,60 @@ def test_wr90_p2_dd_krylov_default_is_bounded_and_matches():
 
 
 @pytest.mark.tetgen
+def test_wr90_dd_mixed_precision_matches_double_precision():
+    """``mxd`` factors in single precision and refines back to double.
+
+    The Krylov path matches its double-precision counterpart to the GMRES
+    tolerance; the direct Schur path matches to the iterative-refinement
+    tolerance, which is far below the single-precision factorisation error.
+    """
+    from pathlib import Path
+
+    from fe.mesh.mesh3d import mesh3d_from_poly
+
+    repo = Path(__file__).resolve().parents[1]
+    mesh = mesh3d_from_poly(repo / "data" / "WR90.poly")
+    mesh.build_topology()
+
+    opts = SolverOptions(method="gmres", tol=1e-8, min_dof=0)
+    for pc, rtol, atol in (("dd_gs", 1e-6, 1e-8), ("gs", 1e-9, 1e-11)):
+        dp = assemble_em_e_fw_dd(
+            mesh, 1e10, 1, n_dd=2, preconditioner=pc, solver=opts
+        )
+        mx = assemble_em_e_fw_dd(
+            mesh, 1e10, 1, n_dd=2, preconditioner=pc, solver=opts, mxd=True
+        )
+        assert dp.solver_stats["mxd"] is False
+        assert mx.solver_stats["mxd"] is True
+        np.testing.assert_allclose(mx.S, dp.S, rtol=rtol, atol=atol)
+        np.testing.assert_allclose(mx.Sol, dp.Sol, rtol=1e-6, atol=1e-8)
+
+
+@pytest.mark.tetgen
+@pytest.mark.slow
+def test_wr90_p2_dd_mixed_precision_matches_double_precision():
+    """``+mxd`` also recovers double precision at order 2."""
+    from pathlib import Path
+
+    from fe.mesh.mesh3d import mesh3d_from_poly
+
+    repo = Path(__file__).resolve().parents[1]
+    mesh = mesh3d_from_poly(repo / "data" / "WR90.poly")
+    mesh.build_topology()
+
+    opts = SolverOptions(method="gmres", tol=1e-8, min_dof=0)
+    for pc, rtol, atol in (("dd_gs", 1e-5, 1e-7), ("gs", 1e-8, 1e-10)):
+        dp = assemble_em_e_fw_dd(
+            mesh, 1e10, 2, n_dd=2, preconditioner=pc, solver=opts
+        )
+        mx = assemble_em_e_fw_dd(
+            mesh, 1e10, 2, n_dd=2, preconditioner=pc, solver=opts, mxd=True
+        )
+        assert mx.solver_stats["mxd"] is True
+        np.testing.assert_allclose(mx.S, dp.S, rtol=rtol, atol=atol)
+
+
+@pytest.mark.tetgen
 @pytest.mark.slow
 def test_wr90_p2_dd_schur_matches_direct():
     """``n_dd > 1`` DD matches direct ``em_e_fw`` at order 2.

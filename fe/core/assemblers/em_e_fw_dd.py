@@ -22,7 +22,7 @@ Robin transmission conditions (``alpha = -j*k0``).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import scipy.sparse as sp
@@ -30,7 +30,12 @@ import scipy.sparse.linalg
 import scipy.sparse.linalg as spla
 
 from ..dof import face_dof_map, vector_dof_map
-from ..multigrid import SolverOptions, nested_level_indices, solve_linear_system
+from ..multigrid import (
+    SolverOptions,
+    mixed_precision_solve,
+    nested_level_indices,
+    solve_linear_system,
+)
 from .em_e_fw import (
     EMESystem,
     _extract_solution_full,
@@ -62,6 +67,9 @@ class _Subdomain:
 
     lu: Optional[object] = None
     """LU factorisation of the free interior-interior block (built on first use)."""
+
+    A_ii_dp: Optional[sp.csc_matrix] = None
+    """Double-precision interior block, kept only for ``+mxd`` refinement."""
 
 
 def _partition_tets(mesh, n_dd: int) -> np.ndarray:
@@ -390,6 +398,7 @@ def _dd_schur_solve(
     top_idx: np.ndarray,
     interior_idx_per_sub: List[np.ndarray],
     preconditioner: str,
+    mxd: bool = False,
 ) -> np.ndarray:
     """Solve the reduced system via Schur-complement domain decomposition.
 
@@ -398,6 +407,10 @@ def _dd_schur_solve(
     (SuperLU) or iteratively (Jacobi / Gauss-Seidel with direct fallback),
     and back-substitutes the interiors.  Returns the full reduced solution
     vector of shape ``(dofreal, n_rhs)`` indexed by reduced row number.
+
+    When *mxd* is set, each subdomain's interior block is factorised in
+    single precision with SuperLU and double precision is recovered by
+    iterative refinement (the ``+mxd`` mixed-precision direct solver).
     """
     A_full = _full_symmetric(result.A)
     B = result.B
@@ -431,7 +444,13 @@ def _dd_schur_solve(
         # do NOT re-apply _full_symmetric (it would double off-diagonals).
         if sub.lu is None:
             A_ii = A_full[np.ix_(int_idx, int_idx)].tocsc()
-            sub.lu = scipy.sparse.linalg.splu(A_ii)
+            if mxd:
+                sub.lu = spla.splu(A_ii.astype(np.complex64))
+                sub.A_ii_dp = A_ii
+            else:
+                sub.lu = scipy.sparse.linalg.splu(A_ii)
+
+        solve_ii = _block_solver(sub.lu, sub.A_ii_dp, mxd)
 
         A_tI = A_full[np.ix_(top_idx, int_idx)].toarray()     # (n_top, n_int)
         A_It = A_full[np.ix_(int_idx, top_idx)].toarray()     # (n_int, n_top)
@@ -440,8 +459,8 @@ def _dd_schur_solve(
             b_I = b_I.toarray()
 
         # A_ii^{-1} @ A_It  and  A_ii^{-1} @ b_I.
-        Z = sub.lu.solve(A_It)                                # (n_int, n_top)
-        W = sub.lu.solve(b_I)                                 # (n_int, n_rhs)
+        Z = solve_ii(A_It)                                   # (n_int, n_top)
+        W = solve_ii(b_I)                                    # (n_int, n_rhs)
 
         # Accumulate the Schur complement and corrected RHS.
         S = S - A_tI @ Z
@@ -465,12 +484,13 @@ def _dd_schur_solve(
     for sub, int_idx in zip(subdomains, interior_idx_per_sub):
         if int_idx.size == 0 or sub.lu is None:
             continue
+        solve_ii = _block_solver(sub.lu, sub.A_ii_dp, mxd)
         A_It = A_full[np.ix_(int_idx, top_idx)].toarray()
         b_I = B[int_idx, :]
         if sp.issparse(b_I):
             b_I = b_I.toarray()
         rhs = b_I - A_It @ x_top
-        x_full[int_idx, :] = sub.lu.solve(rhs)
+        x_full[int_idx, :] = solve_ii(rhs)
 
     return x_full
 
@@ -529,6 +549,29 @@ _DD_KRYLOV_TOL = 1e-3
 #: it.
 _DD_KRYLOV_MAX_CYCLES = 30
 
+#: Mixed precision (``+mxd``): number of double-precision iterative-refinement
+#: sweeps used to recover accuracy from a single-precision SuperLU factor.
+def _block_solver(
+    lu: Optional[object], block_dp: Optional[sp.csc_matrix], mxd: bool
+) -> Optional[Callable[[np.ndarray], np.ndarray]]:
+    """Return a callable solving ``block x = rhs`` for a subdomain block.
+
+    When *mxd* is set, *lu* is a single-precision SuperLU factor of
+    ``block_dp.astype(complex64)`` and the solve uses double-precision
+    iterative refinement (:func:`fe.core.multigrid.mixed_precision_solve`).
+    Otherwise *lu* is a plain double-precision SuperLU factor and *block_dp*
+    is unused.
+    """
+    if lu is None:
+        return None
+    if mxd and block_dp is not None:
+        def solve(rhs: np.ndarray) -> np.ndarray:
+            return mixed_precision_solve(lu, block_dp, rhs)
+    else:
+        solve = lu.solve  # type: ignore[assignment]
+    return solve
+
+
 
 def _assemble_robin_term(
     mesh,
@@ -582,6 +625,7 @@ def _solve_dd_krylov(
     preconditioner: str,
     solver: Optional[SolverOptions],
     power: float,
+    mxd: bool = False,
 ) -> EMESystem:
     """Solve the reduced system with DD-preconditioned GMRES.
 
@@ -605,6 +649,10 @@ def _solve_dd_krylov(
     iteration budget unless an explicit iterative ``solver`` supplies its own
     tolerance and limits.  On failure the shared solver policy falls back to a
     direct SuperLU solve of ``A``.
+
+    When *mxd* is set, every block factorisation is built in single precision
+    with SuperLU and double precision is recovered by iterative refinement
+    (the ``+mxd`` mixed-precision direct solver).
     """
     dofreal = int(result.dofreal)
     wpn = int(result.wave_ports_num)
@@ -642,10 +690,10 @@ def _solve_dd_krylov(
     # term -T_ii = +j*k0 <pi_t, pi_t> for the subdomain blocks.  The exact
     # diagonal block already carries the volume
     # curl-curl/mass and ABC terms, so only the interface term is added.
-    lufactors: List[Optional[object]] = []
+    block_solves: List[Optional[Callable[[np.ndarray], np.ndarray]]] = []
     for bi, idx in enumerate(blocks):
         if idx.size == 0:
-            lufactors.append(None)
+            block_solves.append(None)
             continue
         block = A_op[np.ix_(idx, idx)].tocsc()
         if bi > 0:
@@ -656,9 +704,15 @@ def _solve_dd_krylov(
             )
             block = (block + robin[np.ix_(gidx, gidx)]).tocsc()
         try:
-            lufactors.append(spla.splu(block))
+            if mxd:
+                # Single-precision SuperLU factor; double precision recovered by
+                # iterative refinement in _sp_refined_solve.
+                lu_sp = spla.splu(block.astype(np.complex64))
+                block_solves.append(_block_solver(lu_sp, block, mxd=True))
+            else:
+                block_solves.append(_block_solver(spla.splu(block), None, mxd=False))
         except Exception:
-            lufactors.append(None)
+            block_solves.append(None)
 
     def dd_apply(x):
         x = np.asarray(x)
@@ -669,20 +723,20 @@ def _solve_dd_krylov(
 
         if preconditioner == "dd_jacobi":
             # Block-Jacobi (Eq. 23): solve every block independently.
-            for idx, lu in zip(blocks, lufactors):
-                if lu is None or idx.size == 0:
+            for idx, solve_block in zip(blocks, block_solves):
+                if solve_block is None or idx.size == 0:
                     continue
-                y[idx, :] = lu.solve(x[idx, :])
+                y[idx, :] = solve_block(x[idx, :])
         else:
             # Block-Gauss-Seidel (Eq. 24): forward sweep, updating the residual
             # after each block with the exact off-diagonal coupling.  The
             # update is a sparse matvec of the scattered block solution.
             r = x.copy()
             zfull = np.zeros_like(x)
-            for idx, lu in zip(blocks, lufactors):
-                if lu is None or idx.size == 0:
+            for idx, solve_block in zip(blocks, block_solves):
+                if solve_block is None or idx.size == 0:
                     continue
-                z = lu.solve(r[idx, :])
+                z = solve_block(r[idx, :])
                 y[idx, :] = z
                 zfull[idx, :] = z
                 r -= A_op @ zfull
@@ -725,6 +779,7 @@ def _solve_dd_krylov(
         "residual": float(stats.get("residual", 0.0)),
         "fallback_reason": stats.get("fallback_reason"),
         "sizes": [dofreal],
+        "mxd": mxd,
     }
 
     return _finish_reduced(result, solution, power)
@@ -745,6 +800,7 @@ def assemble_em_e_fw_dd(
     n_dd: int = 1,
     preconditioner: str = "dd_gs",
     solver: Optional[SolverOptions] = None,
+    mxd: bool = False,
 ) -> EMESystem:
     """Assemble and solve the 3D curl-curl system via domain decomposition.
 
@@ -770,6 +826,12 @@ def assemble_em_e_fw_dd(
         ``"jacobi"`` (and any other value) use the direct Schur-complement
         substructuring solve instead, with the named relaxation applied to the
         interface Schur system and a direct fallback.
+    mxd:
+        Use the mixed-precision direct solver (``+mxd``): factor each
+        subdomain block in single precision with SuperLU and recover double
+        precision by iterative refinement.  Faster and lower memory than the
+        pure double-precision factorisation; accurate to the refinement
+        tolerance.
     """
     # Build the reduced system using em_e_fw's assembly pipeline (no solve yet).
     result = assemble_em_e_fw(
@@ -845,11 +907,13 @@ def assemble_em_e_fw_dd(
         return _solve_dd_krylov(
             result, subdomains, interior_idx_per_sub, interface_dofs_all,
             global_to_reduced, tet_sub, n_dd, preconditioner, solver, power,
+            mxd=mxd,
         )
 
     # Default: direct Schur-complement substructuring (exact).
     solution = _dd_schur_solve(
         result, subdomains, top_idx, interior_idx_per_sub, preconditioner,
+        mxd=mxd,
     )
 
     result.solver_stats = {
@@ -864,6 +928,7 @@ def assemble_em_e_fw_dd(
         "residual": 0.0,
         "fallback_reason": None,
         "sizes": [dofnum],
+        "mxd": mxd,
     }
 
     return _finish_reduced(result, solution, power)

@@ -54,7 +54,7 @@ expects for ``sym=1`` and what :func:`_full_symmetric` reconstructs.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Sequence
 
 import numpy as np
@@ -600,6 +600,7 @@ def assemble_em_e_fw(
     #: Domain decomposition: number of subdomains (``>1`` activates Schur-DD).
     n_dd: int = 1,
     preconditioner: str = "dd_gs",
+    mxd: bool = False,
     #: Kerr nonlinearity: harmonic count, nonlinear material name, Kerr coeff,
     #: relaxation factor (``kerr != 0`` and a matching material activates NL).
     n_harm: int = 1,
@@ -632,7 +633,10 @@ def assemble_em_e_fw(
     (``preconditioner="dd_gs"``; CLI ``+ddjc`` / ``+ddgs`` for block-Jacobi
     / block-Gauss-Seidel), or direct Schur substructuring with
     ``preconditioner="gs"`` / ``"jacobi"`` / ``"direct"`` (CLI ``+gs`` /
-    ``+jc``).  Otherwise the plain ``em_e_fw`` solve runs.
+    ``+jc``).  With ``+mxd`` the subdomain block factorisations -- and, when
+    no ``+dd`` is active, the monolithic reduced system -- are built in single
+    precision with SuperLU and double precision is recovered by iterative
+    refinement.  Otherwise the plain ``em_e_fw`` solve runs.
 
     *log*, when given a :class:`fe.core.log.SolverLog`, receives the
     per-stage assembly and solver timings that make up the reference trace.
@@ -761,6 +765,15 @@ def assemble_em_e_fw(
             mesh, freq, order, power=power, solve=solve,
             e_inc=e_inc, k_inc=k_inc,
             n_dd=n_dd, preconditioner=preconditioner, solver=solver,
+            mxd=mxd,
+        )
+
+    # Mixed precision also applies to the monolithic direct solve (no ``+dd``).
+    if mxd:
+        solver = (
+            replace(solver, mxd=True)
+            if solver is not None
+            else SolverOptions(mxd=True)
         )
 
     if wave_ports_num > 0:

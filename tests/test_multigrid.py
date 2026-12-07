@@ -603,6 +603,20 @@ def test_solve_linear_system_direct_is_default() -> None:
     np.testing.assert_allclose(solution, direct_solve(matrix, rhs))
 
 
+def test_solve_linear_system_mxd_matches_direct() -> None:
+    """``mxd`` factors in single precision and refines back to double."""
+    matrix = _complex_system(20)
+    rhs = np.ones(20, dtype=complex)
+    solution, stats = solve_linear_system(
+        matrix, rhs, opts=SolverOptions(mxd=True)
+    )
+    assert stats["method"] == "direct"
+    assert stats["mxd"] is True
+    np.testing.assert_allclose(
+        solution, direct_solve(matrix, rhs), rtol=1e-10, atol=1e-12
+    )
+
+
 def test_solve_linear_system_below_threshold_is_direct() -> None:
     matrix = _complex_system(20)
     rhs = np.ones(20, dtype=complex)

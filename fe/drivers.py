@@ -699,6 +699,7 @@ def run_em_e_fw(plan: api.RunPlan, log=None) -> SolverResult:
             k_inc=options.k if options.einc else None,
             n_dd=options.n_dd or 1,
             preconditioner=options.dd_preconditioner or "dd_gs",
+            mxd=options.mxd,
             n_harm=options.n_harm,
             nl_mtrl_name=options.nl_mtrl_name,
             kerr=options.kerr,

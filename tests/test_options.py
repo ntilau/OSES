@@ -144,6 +144,13 @@ def test_domain_decomposition_krylov_flags():
     assert parse_argv(["WR90", "+jc"]).dd_preconditioner == "jacobi"
 
 
+def test_mixed_precision_flag():
+    """``+mxd`` selects mixed-precision DD factorisations; the default is off."""
+    assert parse_argv(["WR90"]).mxd is False
+    assert parse_argv(["WR90", "+mxd"]).mxd is True
+    assert parse_argv(["WR90", "+mxd", "-mxd"]).mxd is False
+
+
 def test_incident_wave_comma_and_token_forms():
     comma = parse_argv(["WR90", "+einc", "1,0,0,0,0,1"])
     tokens = parse_argv(["WR90", "+einc", "1", "0", "0", "0", "0", "1"])

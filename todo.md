@@ -43,6 +43,17 @@ Implement two solve modes for `+dd N` on `em_e_fw`:
       iteration budget is capped at 30 restart cycles (~900 inner iterations
       per right-hand side) before direct fallback.
 - [x] Order-2 Krylov regression test (default tol, bounded iterations).
+- [x] Mixed-precision direct solver (`+mxd`): SuperLU factorisation in single
+      precision (`complex64`) refined back to double precision
+      (`mixed_precision_solve`, relative tolerance `1e-10`).  Applies to the
+      monolithic direct solve (no `+dd`) and to both DD paths — Krylov block
+      factorisations and Schur interior blocks; `solver_stats["mxd"]` reports
+      it.
+- [x] MagicT monolithic direct: 114.7 s → 63.9 s at order 2 (accuracy
+      6e-14), 1.7 s → 1.2 s at order 1 (7e-11).
+- [x] `+mxd` tests: option parsing, multigrid direct solve, WR90 order-1
+      Krylov/Schur and monolithic agreement with double precision, driver
+      plumbing.
 
 ## Remaining work / open issues
 

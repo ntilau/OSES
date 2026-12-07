@@ -168,6 +168,7 @@ def test_run_em_e_fw_writes_a_ten_port_touchstone(tmp_path: Path) -> None:
 @pytest.mark.tetgen
 @pytest.mark.parametrize("assembly,extra,expected_method", [
     ("em_e_fw", ["+dd", "2", "+gs"], "dd_schur"),
+    ("em_e_fw", ["+dd", "2", "+gs", "+mxd"], "dd_schur"),
     ("em_e_fw", [], "gmres"),
 ])
 def test_dd_and_nl_drivers_forward_the_multigrid_option(
@@ -189,9 +190,35 @@ def test_dd_and_nl_drivers_forward_the_multigrid_option(
     result = api.DRIVERS[plan.assembly](plan)
     stats = result.systems[0].solver_stats
     assert stats["method"] == expected_method
+    if expected_method == "dd_schur":
+        assert stats["mxd"] == ("+mxd" in extra)
     if expected_method == "gmres":
         assert stats["preconditioner"] == "mg"
         assert stats["converged"]
+
+
+@pytest.mark.tetgen
+def test_mxd_without_dd_uses_mixed_precision_direct_solve(tmp_path: Path) -> None:
+    """``+mxd`` also reaches the monolithic direct solve (no ``+dd``)."""
+    args = [
+        str(REPO / "data" / "WR90.poly"), "+f", "1e10", "+p", "1",
+        "+formula", "em_e_fw",
+    ]
+    plan = api.plan_run(options=parse_argv(args), command="run")
+    plan.output_dir = str(tmp_path)
+    api.load_drivers()
+    dp = api.DRIVERS[plan.assembly](plan)
+
+    mx_plan = api.plan_run(options=parse_argv(args + ["+mxd"]), command="run")
+    mx_plan.output_dir = str(tmp_path)
+    mx = api.DRIVERS[mx_plan.assembly](mx_plan)
+
+    stats = mx.systems[0].solver_stats
+    assert stats["method"] == "direct"
+    assert stats["mxd"] is True
+    np.testing.assert_allclose(
+        mx.systems[0].S, dp.systems[0].S, rtol=1e-8, atol=1e-10
+    )
 
 
 @pytest.mark.triangle
