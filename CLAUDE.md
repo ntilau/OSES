@@ -5,10 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ElectroSoft is a Python prototyping framework for computational electromagnetics:
 a 2D/3D finite element solver built on the E-field formulation with H(curl)
 conforming elements. It provides S-parameter extraction, eigenmode analysis,
-electrostatics, incident plane waves, and far-field radiation patterns.
-
-It is the Python port of the computational electromagnetics (CEM) codes from the
-ElectroSoft start-up.
+electrostatics, magnetostatics, incident plane waves, and far-field radiation
+patterns. It is the Python port of the computational electromagnetics (CEM)
+codes from the ElectroSoft start-up.
 
 ## Essential commands
 
@@ -21,7 +20,8 @@ source .venv/bin/activate
 
 Without activating, prefix every command with `.venv/bin/python -m`. This
 sandbox has no `python` on PATH, so outside the venv use `python3` or
-`.venv/bin/python`.
+`.venv/bin/python`. The package imports as `fe` (not `fes`; the `from fes import`
+line in `configure` is stale).
 
 | Task | Command |
 |------|---------|
@@ -34,6 +34,10 @@ sandbox has no `python` on PATH, so outside the venv use `python3` or
 | Legacy CLI spelling | `python -m fe WR90 1e10 +poly +p 2` |
 | Dry-run (plan only, no solve) | `python -m fe run WR90 +f 1e10 --dry-run` |
 | List / inspect models | `python -m fe models` / `python -m fe info WR90 [--json]` |
+| Mesh only (writes 2D `.npz` cache) | `python -m fe mesh BilatFilter --out build/meshes` |
+| Frequency sweep | `python -m fe sweep BilatFilter +fs 140e9 160e9 3 +poly +p 1` |
+| S-parameters | `python -m fe sparam BilatFilter +f 150e9 +poly +p 1` |
+| Eigenmodes | `python -m fe eigen WR90_TL +f 1e10 +poly` |
 | Build native meshers (Triangle / TetGen) | `python tools/build_triangle.py && python tools/build_tetgen.py` |
 
 `make setup` installs `ruff` (it is in the shipped `.venv`); CI also installs it
@@ -45,6 +49,7 @@ CLI subcommands: `run`, `sweep`, `mesh`, `sparam`, `eigen`, `info`, `models`
 `2` formulation not ported, `3` I/O error. The default parser also
 implements flags the C++ documentation lists but never applied (`+gmres`,
 `+nl`, `+rad`, `+dd`, `+einc`, `+fs`) and the `+tfe`/`+sparam` output controls.
+There is no `fe` console script — always invoke via `python -m fe`.
 
 ## High-level architecture
 
@@ -60,14 +65,19 @@ touching it):**
   tag), validates (`_validate`: order 1–4; `em_ez_fd`/`em_et_fd` are 2D only;
   `em_v_qs` requires `+f 0`), then `dispatch()` looks up `fe.api.DRIVERS`,
   populated lazily by `fe.drivers.install()`.
-- A formulation with no registered driver raises `NotPortedError`; `em_a_qs`
-  (Phase 14) has a registered driver solving the magnetostatic vector-potential
-  Poisson equation `∇·∇A = J` with currents on conductors via `+cur <bnd> <I>`.
+- A formulation with no registered driver raises `NotPortedError`; a formulation
+  the original C++ does not support raises `FormulationUnavailableError`.
 - **Drivers** (`fe/drivers.py`) mesh, assemble, solve, then hand results to
-  `fe/post/` writers (VTK, Touchstone `.sNp`).
-- **Assemblers** (`fe/core/assemblers/`) plus reference kernels (`shape`,
-  `shape3d`, `shape_hdiv`, `quadrature`, `quadrature_tables3d`,
-  `element_matrix`, `dof`) and the mesh backends.
+  `fe/post/` writers (VTK, Touchstone `.sNp`). Each `run_em_*` function mirrors
+  the reference C++ `main.cpp` flow: read `.poly`, mesh, assemble, solve, post.
+- **Assemblers** (`fe/core/assemblers/`) each expose `assemble_*(mesh, freq,
+  p_ord, ..., solve=True)` returning a system object. The system classes are:
+  `FDSystem` (`em_e_fd`, `em_e_fd_dd`, `em_e_fd_nl`), `AVSystem` (`em_av_fd`),
+  `TMzSystem` (`em_ez_fd`), `ETSystem` (`em_et_fd`), `TLEigSystem`
+  (`em_e_tl_eig`), `FDEigSystem` (`em_e_fd_eig`), `QSSystem` (`em_v_qs`),
+  `AQSystem` (`em_a_qs`), `MixedPoissonSystem` (`em_dv_qs`). Reference kernels
+  live in `shape`, `shape3d`, `shape_hdiv`, `quadrature`,
+  `quadrature_tables3d`, `element_matrix`, `dof`.
 
 The `eigen` subcommand selects `em_e_tl_eig` when no formulation flag is given.
 For a 3D model it delegates to the waveport eigenmode path; for a 2D model it
@@ -79,9 +89,9 @@ solves the cross-section eigenproblem.
 `em_av_fd`=12, `em_dv_qs`=13, `em_a_qs`=14.
 
 Registered drivers: `em_av_fd`, `em_ez_fd`, `em_e_fd`, `em_e_fd_dd`,
-`em_e_fd_eig`, `em_e_fd_nl`, `em_e_tl_eig`, `em_et_fd`, `em_v_qs`, `em_dv_qs`, `em_a_qs`. Note `em_e_fd_eig` is
-registered but absent from `ASSEMBLY_TYPES`, so it is reachable programmatically
-(and by tests), not through `+formula`.
+`em_e_fd_eig`, `em_e_fd_nl`, `em_e_tl_eig`, `em_et_fd`, `em_v_qs`, `em_dv_qs`, `em_a_qs`.
+Note `em_e_fd_eig` is registered but absent from `ASSEMBLY_TYPES`, so it is
+reachable programmatically (and by tests), not through `+formula`.
 
 **2D formulations.** `em_ez_fd` is scalar TMz Helmholtz; `em_et_fd` is the
 transverse-E H(curl) solver using in-plane vector edge elements and TFE ports;
@@ -100,6 +110,9 @@ conductors via `+cur <bnd> <I>`.
 `+gmres` selects Jacobi-preconditioned GMRES and `+mg` selects a p-multigrid
 V-cycle on the nested p-levels, with direct fallback. Coarse operators are
 leading principal submatrices (injection transfer); no mesh hierarchy is built.
+`SolverOptions.from_options(options)` maps `+direct`/`+gmres`/`+mg`/`+mg_*`
+flags onto the solver object. `+mg_min_dof` (default 5000) keeps small systems
+direct.
 
 **Mesh and model resolution** (`fe/paths.py`): `FE_ROOT` overrides the repo
 root and `FE_DATA` the model directory. `model_path` accepts `.poly`, `.tet`
@@ -111,14 +124,25 @@ discovery.
 
 **Mesh pipeline:** models live in `data/`; `#Formula` selects the formulation.
 Triangle meshes 2D and writes an `.npz` cache next to the `.poly`; TetGen
-meshes 3D on every run and never caches (matching the ElectroSoft C++ software). Native
-mesher sources are git submodules under `dep/triangle` and `dep/tetgen`, not
-vendored binaries.
+meshes 3D on every run and never caches (matching the ElectroSoft C++ software).
+Native mesher sources are git submodules under `dep/triangle` and
+`dep/tetgen` — the directories are empty in this checkout (submodules not
+initialized), so Triangle/TetGen must be built before mesh-generation tests
+run; `triangle`/`tetgen`-marked tests skip without the shared libraries.
+`+poly_cmd` supplies only the variable middle of the mesher switch string:
+the driver prefixes `p` and appends `AfeQ` (2D) or `AfeeQ` (3D), so
+`+poly_cmd q` yields TetGen's `pqAfeeQ` and `+poly_cmd q34` yields Triangle's
+`pq34AfeQ`.
 
 **Bundled modules** (independent of the FEM pipeline, AGPL-3.0 licensed, core
 deps only): `mm` (modal matching), `po` (near-field → far-field Huygens/Kottler
 transforms), `rfm` (Touchstone I/O, Vector Fitting, pole-residue macromodels,
 passivity). Each has its own README and suite under `tests/`.
+
+**`+matlab` mode:** `+matlab [DIR]` dumps the assembled system matrices
+`A.mm` and `B.mm` in Matrix Market format instead of solving. Useful for
+comparing against the frozen C++ binaries' output. Drivers skip solve and
+post-processing when `options.matlab` is set.
 
 ## Repository conventions
 
