@@ -123,15 +123,15 @@ Usage:
 Common flags:
   +f FREQ              frequency in Hz (0 selects electrostatics)
   +fs LF HF N          discrete frequency sweep
-  +formula NAME        em_av_fw | em_e_fw | em_ez_fw | em_et_eig | em_v_qs |
+  +formula NAME        em_av_fw | em_e_fw | em_ez_fw | em_etz_fw_eig | em_v_qs |
                        em_a_qs | em_dv_qs
   +p N                 polynomial order (1-4)
   +h N                 uniform mesh refinement level
   +poly [CMD]          load .poly and mesh; CMD is passed to the mesher
   +poly_cmd CMD        mesher switches (default: qAfeeQ for TetGen)
-  +volt BND V          voltage on a PerfectE boundary (repeatable)
+  +volt <bnd> <V>          voltage on a PerfectE boundary (repeatable)
   +source F            constant source density for em_dv_qs
-  +flux BND UX UY [UZ] uniform flux vector on a boundary label (repeatable,
+  +flux <bnd> <ux uy [uz]> uniform flux vector on a boundary label (repeatable,
                        em_dv_qs; unspecified boundaries have zero flux)
   +cur BND I           entering current I on a conductor boundary (repeatable,
                        em_a_qs; I normal entering current)
@@ -143,8 +143,8 @@ Common flags:
   +mg_smoother NAME    jacobi (default), chebyshev, or sgs
   +mg_sweeps N         pre/post smoothing sweeps per level (default 2)
   +mg_min_dof N        systems below N unknowns stay direct (default 5000)
-  +dd N                domain decomposition into N subdomains
-  +nl H MAT KERR RELAX Kerr nonlinear harmonic balance
+  +dd <n>                domain decomposition into N subdomains
+  +nl <harm> <mtrl> <kerr> <relax> Kerr nonlinear harmonic balance
   +n_modes N           number of eigenmodes to compute (eigen)
   +ortho / -ortho      accepted for compatibility; no effect (eigen)
   +shift F             user shift for eigenmode solver (eigen)
@@ -353,7 +353,7 @@ def _run_command(
                 EXIT_USAGE,
             )
         if command == "eigen" and not options.formula_explicit:
-            options.assembly = "em_et_eig"
+            options.assembly = "em_etz_fw_eig"
             options.formula_explicit = True
         plan = plan_run(
             options=options,

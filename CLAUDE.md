@@ -72,36 +72,35 @@ touching it):**
 - **Assemblers** (`fe/core/assemblers/`) each expose `assemble_*(mesh, freq,
   p_ord, ..., solve=True)` returning a system object. The system classes are:
   `EMESystem` (`em_e_fw`), `EMAVSystem` (`em_av_fw`),
-  `EMTMSystem` (`em_ez_fw`), `EMTESystem` (`em_et_fw`), `EMETEigSystem`
-  (`em_et_eig`), `EMEEigSystem` (`em_e_fw_eig`), `EMVSystem` (`em_v_qs`),
+  `EMTMSystem` (`em_ez_fw`), `EMTESystem` (`em_et_fw`), `EMETZEigSystem`
+  (`em_etz_fw_eig`), `EMEEigSystem` (`em_e_fw_eig`), `EMVSystem` (`em_v_qs`),
   `EMASystem` (`em_a_qs`), `EMDVSystem` (`em_dv_qs`). Reference kernels
   live in `shape`, `shape3d`, `shape_hdiv`, `quadrature`,
   `quadrature_tables3d`, `element_matrix`, `dof`.
 
-The `eigen` subcommand selects `em_et_eig` when no formulation flag is given.
+The `eigen` subcommand selects `em_etz_fw_eig` when no formulation flag is given.
 For a 3D model it delegates to the waveport eigenmode path; for a 2D model it
 solves the cross-section eigenproblem.
 
 **Formulation map** (`fe/api.py` `FORMULATION_PHASE`):
-`em_ez_fw`=2, `em_e_fw`=6, `em_et_eig`=7, `em_e_fw_eig`=7,
+`em_ez_fw`=2, `em_e_fw`=6, `em_etz_fw_eig`=7, `em_e_fw_eig`=7,
 `em_et_fw`=8, `em_v_qs`=11,
 `em_av_fw`=12, `em_dv_qs`=13, `em_a_qs`=14.
 
 Registered drivers: `em_av_fw`, `em_ez_fw`, `em_e_fw`, `em_e_fw_eig`,
-`em_et_eig`, `em_et_fw`, `em_v_qs`, `em_dv_qs`, `em_a_qs`.
+`em_etz_fw_eig`, `em_et_fw`, `em_v_qs`, `em_dv_qs`, `em_a_qs`.
 Note `em_e_fw_eig` is registered but absent from `ASSEMBLY_TYPES`, so it is
 reachable programmatically (and by tests), not through `+formula`.
 
 **2D formulations.** `em_ez_fw` is scalar transverse-M Helmholtz; `em_et_fw` is the
 transverse-E H(curl) solver using in-plane vector edge elements and TFE ports;
-`em_et_eig` computes cross-section modes. `em_v_qs` uses nodal P1 triangles
+`em_etz_fw_eig` computes cross-section modes. `em_v_qs` uses nodal P1 triangles
 (polynomial order is ignored, matching the C++). `em_a_qs` solves the
 magnetostatic vector-potential Poisson equation `∇·∇A = J` with currents on
 conductors via `+cur <bnd> <I>`.
 
 **3D formulations.** `em_e_fw` is the verified E-field curl-curl path, with
-domain decomposition (`+dd N`) and Kerr nonlinear harmonic balance (`+nl H MAT
-KERR RELAX`) as capabilities. `em_av_fw` is the A–V (H(curl) × H(grad))
+domain decomposition (`+dd <n>`) and Kerr nonlinear harmonic balance (`+nl <harm> <mtrl> <kerr> <relax>`) as capabilities. `em_av_fw` is the A–V (H(curl) × H(grad))
 gauge-projected formulation. `em_e_fw_eig` computes PEC cavity resonances from
 `S x = λ T x`. `em_dv_qs` is a Python-only mixed Poisson extension (RT0×P0 /
 RT1×P1).
@@ -115,11 +114,11 @@ and `+mxd` onto the solver object. `+mg_min_dof` (default 5000) keeps small
 systems direct. `+mxd` on a direct path factors in single precision and
 recovers double precision by iterative refinement (see below).
 
-**Domain decomposition** (`+dd N`): `em_e_fw` supports non-overlapping
+**Domain decomposition** (`+dd <n>`): `em_e_fw` supports non-overlapping
 domain decomposition for the 3D curl-curl problem, with two solve modes and
 an optional mixed-precision modifier (`fe/core/assemblers/em_e_fw_dd.py`):
 
-- **Direct Schur substructuring** (`+gs` / `+jc`): `+dd N` partitions the
+- **Direct Schur substructuring** (`+gs` / `+jc`): `+dd <n>` partitions the
   tetrahedral mesh into *N* geometric slabs, splits the nonwave DOFs into
   per-subdomain interiors and shared interfaces, eliminates each subdomain's
   interior block with a SuperLU LU, forms the coupled port+interface Schur

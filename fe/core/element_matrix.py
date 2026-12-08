@@ -444,7 +444,7 @@ def element_matrices_2d_mixed(order: int, geo: np.ndarray) -> MixedElement2D:
     Line-by-line port of the ``cDim == 2`` branch of the first ``ele_mat``
     constructor: ``St``/``Tt`` from the H(curl) basis, ``Sz``/``Tz`` from the
     scalar basis, ``G = Nv^T dNs``, all scaled by ``|detJ|`` afterwards.  The
-    material scaling stays at the call site, as in ``assemble_em_et_eig``,
+    material scaling stays at the call site, as in ``assemble_em_etz_fw_eig``,
     because the same matrices are used with both ``epsr`` and ``1/mur``.
 
     ``geo`` is ``(3, 2)``.  The rule is ``quad(order + 1)``; orders 1-4 are

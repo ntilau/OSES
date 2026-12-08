@@ -12,7 +12,7 @@ The drivers mirror the ``main.cpp`` flow of the original C++ version:
    frequency to ``<project>.s<N>p`` (merging with frequencies already in the
    file, exactly like ``post_processor::save_data``).
 
-``em_ez_fw`` (Phase 2), ``em_e_fw`` (Phase 6), ``em_et_eig`` (Phase 7) and
+``em_ez_fw`` (Phase 2), ``em_e_fw`` (Phase 6), ``em_etz_fw_eig`` (Phase 7) and
 ``em_v_qs`` (Phase 11) have drivers; :func:`install` registers them and
 :data:`fe.api.DRIVERS` remains the single source of truth.
 """
@@ -36,7 +36,7 @@ from .core.assemblers import (
     EMESystem,
     EMEEigSystem,
     EMDVSystem,
-    EMETEigSystem,
+    EMETZEigSystem,
     EMTMSystem,
     assemble_em_a_qs,
     assemble_em_a_qs_3d,
@@ -45,7 +45,7 @@ from .core.assemblers import (
     assemble_em_e_fw_eig,
     assemble_em_v_qs,
     assemble_em_v_qs_3d,
-    assemble_em_et_eig,
+    assemble_em_etz_fw_eig,
     assemble_em_et_fw,
     assemble_em_ez_fw,
     assemble_mixed_poisson,
@@ -73,7 +73,7 @@ __all__ = [
     "run_em_e_fw",
     "run_em_e_fw_eig",
     "run_em_v_qs",
-    "run_em_et_eig",
+    "run_em_etz_fw_eig",
     "run_em_et_fw",
     "run_em_ez_fw",
     "run_em_dv_qs",
@@ -176,7 +176,7 @@ class SolverResult:
     assembly: str
     frequencies: List[float] = field(default_factory=list)
     systems: List[
-        "EMTMSystem | EMTESystem | EMESystem | EMEEigSystem | EMETEigSystem | EMDVSystem"
+        "EMTMSystem | EMTESystem | EMESystem | EMEEigSystem | EMETZEigSystem | EMDVSystem"
     ] = field(default_factory=list)
     sparam_files: List[Path] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
@@ -215,8 +215,8 @@ class SolverResult:
         return int(system.dof)
 
     @property
-    def eigen_systems(self) -> List[EMETEigSystem | EMEEigSystem]:
-        return [s for s in self.systems if isinstance(s, (EMETEigSystem, EMEEigSystem))]
+    def eigen_systems(self) -> List[EMETZEigSystem | EMEEigSystem]:
+        return [s for s in self.systems if isinstance(s, (EMETZEigSystem, EMEEigSystem))]
 
     def summary(self) -> str:
         lines = [
@@ -247,7 +247,7 @@ class SolverResult:
                         f"{system.u.max():.6g}]"
                     )
                 continue
-            if isinstance(system, EMETEigSystem):
+            if isinstance(system, EMETZEigSystem):
                 lines.append(f"  f = {system.freq:.8g} Hz")
                 lines.append(
                     f"  {system.n_modes} mode(s) from "
@@ -797,7 +797,7 @@ def _run_em_e_fw_eigen(
     return result
 
 
-def run_em_et_eig(plan: api.RunPlan, log=None) -> SolverResult:
+def run_em_etz_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
     """Driver for the 2D transmission-line cross-section eigenproblem.
 
     The reference C++ meshes once (the project constructor) and runs the cross-section
@@ -831,7 +831,7 @@ def run_em_et_eig(plan: api.RunPlan, log=None) -> SolverResult:
             log.frequency(freq)
             t_freq = time.perf_counter()
         t_assemble = time.perf_counter()
-        system = assemble_em_et_eig(
+        system = assemble_em_etz_fw_eig(
             mesh,
             freq,
             options.p_ord,
@@ -1219,7 +1219,7 @@ def install() -> None:
     api.DRIVERS.setdefault("em_ez_fw", run_em_ez_fw)
     api.DRIVERS.setdefault("em_e_fw", run_em_e_fw)
     api.DRIVERS.setdefault("em_e_fw_eig", run_em_e_fw_eig)
-    api.DRIVERS.setdefault("em_et_eig", run_em_et_eig)
+    api.DRIVERS.setdefault("em_etz_fw_eig", run_em_etz_fw_eig)
     api.DRIVERS.setdefault("em_et_fw", run_em_et_fw)
     api.DRIVERS.setdefault("em_v_qs", run_em_v_qs)
     api.DRIVERS.setdefault("em_dv_qs", run_em_dv_qs)

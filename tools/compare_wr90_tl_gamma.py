@@ -16,7 +16,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from fe.mesh.mesh2d import mesh_from_poly
-from fe.core.assemblers import assemble_em_et_eig
+from fe.core.assemblers import assemble_em_etz_fw_eig
 
 REPO = Path("/Users/ntilau/Downloads/FES")
 MESH = REPO / "data" / "WR90_TL.poly"
@@ -30,7 +30,7 @@ NMODES_REQUESTED = 6
 
 def run_solver(freq: float, order: int, solver: str, prev_beta=None):
     mesh = mesh_from_poly(MESH)
-    system = assemble_em_et_eig(
+    system = assemble_em_etz_fw_eig(
         mesh, freq, order, solver=solver, n_modes=NMODES_REQUESTED,
         prev_beta=prev_beta,
     )

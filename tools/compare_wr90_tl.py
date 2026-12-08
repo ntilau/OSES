@@ -1,7 +1,7 @@
 """Compare WR90_TL eigenmode results across dense, ARPACK, and Arnoldi solvers.
 
 Sweeps frequency and plots propagation constants (beta) from all three solver
-paths of em_et_eig: dense, ARPACK shift-invert, and Arnoldi shift-invert.
+paths of em_etz_fw_eig: dense, ARPACK shift-invert, and Arnoldi shift-invert.
 Includes analytical WR90 cutoff frequencies for reference.
 """
 
@@ -17,7 +17,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from fe.mesh.mesh2d import mesh_from_poly
-from fe.core.assemblers import assemble_em_et_eig
+from fe.core.assemblers import assemble_em_etz_fw_eig
 
 REPO = Path("/Users/ntilau/Downloads/FES")
 MESH = REPO / "data" / "WR90_TL.poly"
@@ -40,7 +40,7 @@ ANALYTICAL = {
 
 def run_solver(freq: float, solver: str, n_modes: int = 6):
     mesh = mesh_from_poly(MESH)
-    system = assemble_em_et_eig(mesh, freq, ORDER, solver=solver, n_modes=n_modes)
+    system = assemble_em_etz_fw_eig(mesh, freq, ORDER, solver=solver, n_modes=n_modes)
     return system.mode_beta, system.kc, system.alpha
 
 

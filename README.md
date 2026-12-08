@@ -11,16 +11,16 @@ Solver formulations cover the full CEM workflow:
 * **3D frequency-domain EM** (`em_e_fw`): curl-curl E-field solve with
   hierarchical H(curl) edge elements (orders 1–4) and transfinite-element
   waveports — the default and verified path. Capabilities: domain decomposition
-  (`+dd N`), Kerr nonlinear harmonic balance (`+nl H MAT KERR RELAX`). PEC cavity
+  (`+dd <n>`), Kerr nonlinear harmonic balance (`+nl <harm> <mtrl> <kerr> <relax>`). PEC cavity
   resonances (`em_e_fw_eig`) is a separate eigenmode formulation.
 * **3D A–V formulation** (`em_av_fw`): H(curl) × H(grad) gauge-projected
   magnetic-vector / electric-scalar potential solve.
 * **2D transverse-M** (`em_ez_fw`): scalar Helmholtz on Triangle triangulations.
 * **2D transverse-E** (`em_et_fw`): in-plane H(curl) edge elements with TFE ports.
-* **2D/3D cross-section eigenmodes** (`em_et_eig`): TE/TM modes via dense,
+* **2D/3D cross-section eigenmodes** (`em_etz_fw_eig`): TE/TM modes via dense,
   ARPACK shift-invert, or multilevel Rayleigh–Ritz eigensolvers.
 * **Electrostatics** (`em_v_qs`): nodal P1 quasistatic solve with per-region
-  permittivity tensors (`+volt bnd V`).
+  permittivity tensors (`+volt <bnd> <V>`).
 * **Magnetostatics** (`em_a_qs`): vector-potential Poisson `∇·∇A = J` with
   entering currents on conductors (`+cur <bnd> <I>`).
 * **Mixed Poisson** (`em_dv_qs`): RT0×P0 / RT1×P1 H(div) × H(grad) solve.
@@ -30,8 +30,8 @@ Additional capabilities:
 * **Incident plane wave excitation** — drive portless solves with `+Ex/+Ey/+Ez/+kx/+ky/+kz`.
 * **Far-field radiation patterns & RCS** — `+rad` exports far fields with sample counts.
 * **Touchstone S-parameters** — `.sNp` export via `+sparam`, plus MATLAB-mode matrix dumps (`+matlab`).
-* **Domain decomposition** — split 3D problems into N subdomains (`+dd N`).
-* **Nonlinear Kerr harmonic balance** — fixed-point iteration (`+nl H MAT KERR RELAX`).
+* **Domain decomposition** — split 3D problems into N subdomains (`+dd <n>`).
+* **Nonlinear Kerr harmonic balance** — fixed-point iteration (`+nl <harm> <mtrl> <kerr> <relax>`).
 
 Three standalone AGPL-3.0 modules ship alongside `fe/` and bypass the FEM pipeline:
 
@@ -56,21 +56,21 @@ import → mesh → assemble → solve → export
 
 - **3D frequency-domain EM** (`em_e_fw`): curl-curl E-field solve with hierarchical
   H(curl) edge elements (orders 1–4) and transfinite-element waveports — the default
-  and verified path. Capabilities: domain decomposition (`+dd N`), Kerr nonlinear
-  harmonic balance (`+nl H MAT KERR RELAX`). PEC cavity resonances (`em_e_fw_eig`)
+  and verified path. Capabilities: domain decomposition (`+dd <n>`), Kerr nonlinear
+  harmonic balance (`+nl <harm> <mtrl> <kerr> <relax>`). PEC cavity resonances (`em_e_fw_eig`)
   is a separate eigenmode formulation.
 - **3D A–V formulation** (`em_av_fw`): H(curl) × H(grad) gauge-projected magnetic
   vector-potential / electric-scalar-potential solve.
 - **2D transverse-M** (`em_ez_fw`): scalar Helmholtz on Triangle triangulations.
 - **2D transverse-E** (`em_et_fw`): in-plane H(curl) edge elements with TFE ports.
-- **2D/3D cross-section eigenmodes** (`em_et_eig`): TE/TM modes via dense, ARPACK
+- **2D/3D cross-section eigenmodes** (`em_etz_fw_eig`): TE/TM modes via dense, ARPACK
   shift-invert, or multilevel Rayleigh–Ritz eigensolvers.
 - **Electrostatics** (`em_v_qs`): nodal P1 quasistatic solve with per-region
-  permittivity tensors (`+volt bnd V`).
+  permittivity tensors (`+volt <bnd> <V>`).
 - **Magnetostatics** (`em_a_qs`): vector-potential Poisson `∇·∇A = J` with entering
   currents on conductors (`+cur <bnd> <I>`) and prescribed `A` (`+volt`).
 - **Mixed Poisson** (`em_dv_qs`): RT0×P0 / RT1×P1 H(div) × H(grad) solve with source
-  density (`+source F`) and normal flux (`+flux BND UX UY [UZ]`).
+  density (`+source F`) and normal flux (`+flux <bnd> <ux uy [uz]>`).
 
 ### Bundled solver modules
 
@@ -176,7 +176,7 @@ success, `1` usage error, `2` formulation not ported, `3` I/O error.
 | `sweep <model> +fs LF HF N` | Solve a discrete frequency sweep |
 | `mesh <model>` | Import and mesh only; write a 2D mesh cache (3D is never cached) |
 | `sparam <model> +f FREQ` | Extract S-parameters |
-| `eigen <model> [+n_modes N]` | Cross-section eigenmode analysis (`em_et_eig`) |
+| `eigen <model> [+n_modes N]` | Cross-section eigenmode analysis (`em_etz_fw_eig`) |
 | `info <model> [--json]` | Print model metadata (dimension, formula, solids, boundaries) |
 | `models [--json]` | List models in the data directory |
 
@@ -191,9 +191,9 @@ CLI flags (`+formula NAME`, `+em_e_fw`, ...) override the file tag.
 | `em_av_fw` | 3D A–V (H(curl) × H(grad)) gauge-projected formulation |
 | `em_ez_fw` | 2D transverse-M (scalar Helmholtz on a Triangle mesh) |
 | `em_et_fw` | 2D transverse-E (in-plane H(curl)) wave solver with TFE ports |
-| `em_et_eig` | 2D cross-section / 3D waveport eigenmodes |
-| `em_v_qs` | Electrostatic quasistatic, 2D/3D nodal P1 (`f = 0`, use `+volt bnd V`) |
-| `em_dv_qs` | Mixed H(div) × H(grad) Poisson (`+source F`, `+flux BND UX UY [UZ]`) |
+| `em_etz_fw_eig` | 2D cross-section / 3D waveport eigenmodes |
+| `em_v_qs` | Electrostatic quasistatic, 2D/3D nodal P1 (`f = 0`, use `+volt <bnd> <V>`) |
+| `em_dv_qs` | Mixed H(div) × H(grad) Poisson (`+source F`, `+flux <bnd> <ux uy [uz]>`) |
 
 `em_dv_qs` is a Python-only extension: it assembles the mixed Poisson problem
 `div u = f` with RT0×P0 (`+p 1`) or RT1×P1 (`+p 2`) elements and prescribes the
@@ -227,7 +227,7 @@ programmatic and test use but is absent from `ASSEMBLY_TYPES`, so
 | `+formula NAME` | — | Select formulation by snake_case name |
 | `+em_e_fw` | — | 3D frequency-domain EM (curl-curl) |
 | `+em_av_fw` | — | 3D A–V (H(curl) × H(grad)) formulation |
-| `+em_et_eig` | — | Waveport eigenmodes / 2D cross-section eigenmode |
+| `+em_etz_fw_eig` | — | Waveport eigenmodes / 2D cross-section eigenmode |
 | `+em_ez_fw` | — | 2D transverse-M (scalar Helmholtz) |
 | `+em_et_fw` | — | 2D transverse-E (in-plane H(curl)) wave solver |
 | `+em_v_qs` | — | Electrostatic quasistatic (2D/3D) |
@@ -246,9 +246,9 @@ programmatic and test use but is absent from `ASSEMBLY_TYPES`, so
 | `+matlab [DIR]` | — | Dump assembled `A.mm`/`B.mm` in Matrix Market format instead of solving |
 | | **Ports & excitation** | |
 | `+tfe` | on | Transfinite element formulation on waveports (`-tfe` to disable) |
-| `+volt bnd V` | — | Apply voltage V to a PEC boundary (electrostatic) |
+| `+volt <bnd> <V>` | — | Apply voltage V to a PEC boundary (electrostatic) |
 | `+source F` | 0 | Constant source density `div u = F` (`em_dv_qs`) |
-| `+flux BND UX UY [UZ]` | — | Uniform flux vector on a boundary label (repeatable, `em_dv_qs`) |
+| `+flux <bnd> <ux uy [uz]>` | — | Uniform flux vector on a boundary label (repeatable, `em_dv_qs`) |
 | `+cur BND I` | — | Entering current I on a conductor boundary (repeatable, `em_a_qs`) |
 | `+pow P` | 1 | Port power scaling [W] |
 | `+Ex/+Ey/+Ez/+kx/+ky/+kz` | — | Incident plane wave (enables `+einc`) |
@@ -267,8 +267,8 @@ programmatic and test use but is absent from `ASSEMBLY_TYPES`, so
 | `+eigsolver NAME` | auto | `auto`, `dense`, or `arpack` (`arnoldi` is an alias) |
 | `+ortho` / `-ortho` | — | Accepted for compatibility; no effect |
 | | **Nonlinear / DD** | |
-| `+dd N` | — | Domain decomposition into N subdomains |
-| `+nl H MAT KERR RELAX` | — | Kerr nonlinear harmonic balance |
+| `+dd <n>` | — | Domain decomposition into N subdomains |
+| `+nl <harm> <mtrl> <kerr> <relax>` | — | Kerr nonlinear harmonic balance |
 
 `+poly_cmd` supplies only the variable middle of the mesher switch string: the
 driver prefixes `p` and appends `AfeQ` (2D) or `AfeeQ` (3D), so `+poly_cmd q`
@@ -293,7 +293,7 @@ fe/
 ├── drivers.py        # per-formulation drivers and Touchstone I/O
 ├── paths.py          # model/mesh discovery (FE_DATA, caches)
 ├── core/
-│   ├── assemblers/   # em_e_fw, em_av_fw, em_ez_fw, em_et_fw, em_et_eig,
+│   ├── assemblers/   # em_e_fw, em_av_fw, em_ez_fw, em_et_fw, em_etz_fw_eig,
 │   │                 #   em_v_qs, em_dv_qs (mixed H(div)),
 │   │                 #   em_e_fw_eig, em_e_fw_dd, em_e_fw_nl
 │   ├── shape.py, shape3d.py, shape_hdiv.py, quadrature.py,
@@ -967,7 +967,7 @@ boundary label used by the mesh markers. Boundary types: `PerfectE` (PEC),
 `PerfectH` (PMC), `Radiation`, `WavePort`, `LumpedPort`.
 
 `#Formula` values: `EM_E_FW` (3D), `EM_AV_FW` (3D A–V), `EM_EZ_FW` (2D transverse-M),
-`EM_ET_FW` (2D transverse-E), `EM_ET_EIG` / `EM_E_EIG_TL` (eigenmode),
+`EM_ET_FW` (2D transverse-E), `EM_ETZ_FW_EIG` / `EM_E_EIG_TL` (eigenmode),
 `EM_V_QS` (electrostatic). A CLI formulation flag overrides the file.
 `em_dv_qs` is selected with `+formula em_dv_qs`; it has no `#Formula`
 tag because its source and flux are CLI data.
