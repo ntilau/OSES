@@ -28,7 +28,7 @@ def test_model_list_includes_all():
 def test_nested_project_model_resolves_to_shallowest_mesh():
     path = model_path("circular_resonator")
     assert path.name == "3d.tet"
-    assert path.parent.name == "Result"
+    assert path.parent.name == "circular_resonator"
     assert path.is_file()
 
 
