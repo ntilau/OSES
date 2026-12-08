@@ -28,7 +28,7 @@ ASSEMBLY_TYPES = (
     "em_a_qs",
     "em_dv_qs",
     "em_ez_fw",
-    "em_e_tl_eig",
+    "em_et_eig",
 )
 
 SOLVER_TYPES = ("direct", "gmres")

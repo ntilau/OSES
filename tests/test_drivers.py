@@ -73,7 +73,7 @@ def test_drivers_are_registered() -> None:
     api.load_drivers()
     assert "em_ez_fw" in api.DRIVERS
     assert "em_e_fw" in api.DRIVERS
-    assert "em_e_tl_eig" in api.DRIVERS
+    assert "em_et_eig" in api.DRIVERS
 
 
 @pytest.mark.triangle
@@ -222,7 +222,7 @@ def test_mxd_without_dd_uses_mixed_precision_direct_solve(tmp_path: Path) -> Non
 
 
 @pytest.mark.triangle
-def test_run_em_e_tl_eig_prints_the_oracle_mode_table(tmp_path: Path) -> None:
+def test_run_em_et_eig_prints_the_oracle_mode_table(tmp_path: Path) -> None:
     options = parse_argv(
         [str(REPO / "data" / "WR90_TL.poly"), "+f", "1e10", "+p", "2"]
     )
@@ -230,7 +230,7 @@ def test_run_em_e_tl_eig_prints_the_oracle_mode_table(tmp_path: Path) -> None:
     plan.output_dir = str(tmp_path)
     api.load_drivers()
     result = api.DRIVERS[plan.assembly](plan)
-    assert plan.assembly == "em_e_tl_eig"
+    assert plan.assembly == "em_et_eig"
     lines = [line.strip() for line in str(result).splitlines()]
     # Six significant digits and the propagating flag, as ``std::cout`` prints
     # the oracle's table.  The TE10 cutoff is pi/a = 137.44 rad/m for WR90.

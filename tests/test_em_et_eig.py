@@ -15,8 +15,8 @@ import numpy as np
 import pytest
 import scipy.linalg
 
-from fe.core.assemblers import assemble_em_e_tl_eig
-from fe.core.assemblers.em_e_tl_eig import (
+from fe.core.assemblers import assemble_em_et_eig
+from fe.core.assemblers.em_et_eig import (
     _bc_type_map,
     _dirichlet_dofs,
     _dirichlet_node_dofs,
@@ -76,7 +76,7 @@ def _reduced_pencil(system):
 @pytest.mark.triangle
 def test_wr90_tl_dof_bookkeeping() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    system = assemble_em_e_tl_eig(mesh, 10e9, 2, solve=False)
+    system = assemble_em_et_eig(mesh, 10e9, 2, solve=False)
     # p=2 on this cross-section: 26 H(curl) DOFs, of which the PEC boundary
     # (6 mesh edges, 2 levels each) removes 12.  Scalar: 15 DOFs, of which the
     # PEC edges constrain both vertices and the edge-interior level (12).
@@ -159,9 +159,9 @@ def test_dirichlet_node_dofs_cover_vertices_and_edge_interiors() -> None:
 def test_rejects_3d_meshes_with_the_reference_message() -> None:
     mesh = SimpleNamespace(n_tetras=4)
     with pytest.raises(RuntimeError) as caught:
-        assemble_em_e_tl_eig(mesh, 1e9)
+        assemble_em_et_eig(mesh, 1e9)
     assert str(caught.value) == (
-        "em_e_tl_eig requires a 2D cross-section mesh "
+        "em_et_eig requires a 2D cross-section mesh "
         "(use +formula em_e_fw for 3D)"
     )
 
@@ -170,9 +170,9 @@ def test_rejects_waveport_models_with_the_reference_message() -> None:
     mesh = _square_mesh()
     mesh.boundaries = [Boundary("Port", 11, "WavePort", 5)]
     with pytest.raises(RuntimeError) as caught:
-        assemble_em_e_tl_eig(mesh, 1e9)
+        assemble_em_et_eig(mesh, 1e9)
     assert str(caught.value) == (
-        "em_e_tl_eig does not support models with waveport boundaries; "
+        "em_et_eig does not support models with waveport boundaries; "
         "use +formula em_ez_fw for driven 2D waveport simulation"
     )
 
@@ -181,7 +181,7 @@ def test_order_four_assembles_with_the_shared_port_basis() -> None:
     # quad(5) reuses the 64-point Gauss rule, so p=4 is reachable; the port
     # eigenproblem shares the H(curl) face basis with the volume element.
     mesh = _square_mesh()
-    system = assemble_em_e_tl_eig(mesh, 1e9, 4, solve=False)
+    system = assemble_em_et_eig(mesh, 1e9, 4, solve=False)
     assert system.St.shape == (44, 44)
     assert system.G.shape == (44, 25)
     assert system.Sz.shape == (25, 25)
@@ -190,12 +190,12 @@ def test_order_four_assembles_with_the_shared_port_basis() -> None:
 def test_order_five_is_beyond_the_dof_ceiling() -> None:
     mesh = _square_mesh()
     with pytest.raises(ValueError, match="order 5 not yet implemented"):
-        assemble_em_e_tl_eig(mesh, 1e9, 5)
+        assemble_em_et_eig(mesh, 1e9, 5)
 
 
 def test_solve_false_returns_the_unsolved_system() -> None:
     mesh = _square_mesh()
-    system = assemble_em_e_tl_eig(mesh, 1e9, 2, solve=False)
+    system = assemble_em_et_eig(mesh, 1e9, 2, solve=False)
     assert system.n_modes == 0
     assert system.mode_beta.size == 0
     assert system.mode_vec.size == 0
@@ -269,7 +269,7 @@ def test_postprocess_tracks_previous_modes_by_nearest_beta() -> None:
 @pytest.mark.triangle
 def test_mode_vectors_are_b_orthonormal() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    system = assemble_em_e_tl_eig(mesh, 10e9, 2)
+    system = assemble_em_et_eig(mesh, 10e9, 2)
     _, B_schur = _reduced_pencil(system)
     np.testing.assert_allclose(
         system.mode_vec.T @ B_schur @ system.mode_vec,
@@ -282,7 +282,7 @@ def test_mode_vectors_are_b_orthonormal() -> None:
 def test_schur_complement_matches_the_full_block_pencil() -> None:
     """The reduced pencil's spectrum equals the full pencil's finite part."""
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    system = assemble_em_e_tl_eig(mesh, 10e9, 2)
+    system = assemble_em_et_eig(mesh, 10e9, 2)
     fv, fs = system.free_edges, system.free_nodes
     numt, numz = fv.size, fs.size
     A_tt, B_schur = _reduced_pencil(system)
@@ -313,7 +313,7 @@ def test_schur_complement_matches_the_full_block_pencil() -> None:
 @pytest.mark.triangle
 def test_modes_satisfy_the_propagation_relation() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    system = assemble_em_e_tl_eig(mesh, 10e9, 2)
+    system = assemble_em_et_eig(mesh, 10e9, 2)
     np.testing.assert_allclose(
         system.kc**2,
         np.abs(system.k0**2 - system.mode_beta**2),
@@ -330,8 +330,8 @@ def test_modes_satisfy_the_propagation_relation() -> None:
 def test_arpack_path_matches_dense() -> None:
     """ARPACK and the dense generalized solve agree."""
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    dense = assemble_em_e_tl_eig(mesh, 10e9, 3, solver="dense")
-    arpack = assemble_em_e_tl_eig(mesh, 10e9, 3, solver="arpack")
+    dense = assemble_em_et_eig(mesh, 10e9, 3, solver="dense")
+    arpack = assemble_em_et_eig(mesh, 10e9, 3, solver="arpack")
     # WR90_TL is small (79 dofs at order 3, below the 3000 block-sparse
     # threshold), so both requests run the dense path and must agree.
     assert dense.solver == arpack.solver == "dense"
@@ -343,8 +343,8 @@ def test_arpack_path_matches_dense() -> None:
 @pytest.mark.triangle
 def test_arnoldi_is_a_deprecated_arpack_alias() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    arpack = assemble_em_e_tl_eig(mesh, 10e9, 3, solver="arpack")
-    arnoldi = assemble_em_e_tl_eig(mesh, 10e9, 3, solver="arnoldi")
+    arpack = assemble_em_et_eig(mesh, 10e9, 3, solver="arpack")
+    arnoldi = assemble_em_et_eig(mesh, 10e9, 3, solver="arnoldi")
     # "arnoldi" is a deprecated alias for "arpack": same solver path, same modes.
     assert arnoldi.solver == arpack.solver
     np.testing.assert_array_equal(arnoldi.mode_beta, arpack.mode_beta)
@@ -356,8 +356,8 @@ def test_arnoldi_is_a_deprecated_arpack_alias() -> None:
 @pytest.mark.triangle
 def test_n_modes_overrides_the_default_count() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    default = assemble_em_e_tl_eig(mesh, 10e9, 2)
-    limited = assemble_em_e_tl_eig(mesh, 10e9, 2, n_modes=2)
+    default = assemble_em_et_eig(mesh, 10e9, 2)
+    limited = assemble_em_et_eig(mesh, 10e9, 2, n_modes=2)
     assert default.n_modes == 5
     assert limited.n_modes == 2
     # The limited result is the TE10-first prefix of the default selection.
@@ -368,12 +368,12 @@ def test_n_modes_overrides_the_default_count() -> None:
 def test_n_modes_is_clamped_to_valid_range() -> None:
     """``n_modes`` above ``numtot`` is clamped; zero falls back to the default."""
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    default = assemble_em_e_tl_eig(mesh, 10e9, 2)
+    default = assemble_em_et_eig(mesh, 10e9, 2)
     numtot = default.free_edges.size + default.free_nodes.size
     assert default.n_modes == min(5, numtot)
-    fallback = assemble_em_e_tl_eig(mesh, 10e9, 2, n_modes=0)
+    fallback = assemble_em_et_eig(mesh, 10e9, 2, n_modes=0)
     assert fallback.n_modes == default.n_modes
-    oversized = assemble_em_e_tl_eig(mesh, 10e9, 2, n_modes=1000)
+    oversized = assemble_em_et_eig(mesh, 10e9, 2, n_modes=1000)
     # Clamped to every physical mode the pencil has (kc^2 > 0), never more
     # than numtot.
     A_tt, B_schur = _reduced_pencil(default)
@@ -385,34 +385,34 @@ def test_n_modes_is_clamped_to_valid_range() -> None:
 @pytest.mark.triangle
 def test_custom_shift_overrides_the_waveport_default() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    default = assemble_em_e_tl_eig(mesh, 10e9, 2)
+    default = assemble_em_et_eig(mesh, 10e9, 2)
     assert default.shift == pytest.approx(-default.k0**2)
-    shifted = assemble_em_e_tl_eig(mesh, 10e9, 2, shift=-50.0)
+    shifted = assemble_em_et_eig(mesh, 10e9, 2, shift=-50.0)
     assert shifted.shift == pytest.approx(-50.0)
 
 
 def test_zero_shift_is_rejected() -> None:
     mesh = _square_mesh()
     with pytest.raises(ValueError, match="shift must be non-zero"):
-        assemble_em_e_tl_eig(mesh, 1e9, 2, shift=0.0)
+        assemble_em_et_eig(mesh, 1e9, 2, shift=0.0)
 
 
 @pytest.mark.triangle
 def test_prev_beta_tracks_a_sweep() -> None:
     """``prev_beta`` preserves the previous frequency's mode order."""
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    base = assemble_em_e_tl_eig(mesh, 10e9, 2)
+    base = assemble_em_et_eig(mesh, 10e9, 2)
     permutation = [3, 1, 4, 0, 2]
     prev = base.mode_beta[permutation]
-    tracked = assemble_em_e_tl_eig(mesh, 10e9, 2, prev_beta=prev)
+    tracked = assemble_em_et_eig(mesh, 10e9, 2, prev_beta=prev)
     np.testing.assert_allclose(tracked.mode_beta, prev, atol=1e-10)
 
 
 @pytest.mark.triangle
 def test_ortho_flag_is_a_no_op() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    ortho_on = assemble_em_e_tl_eig(mesh, 10e9, 2, ortho=True)
-    ortho_off = assemble_em_e_tl_eig(mesh, 10e9, 2, ortho=False)
+    ortho_on = assemble_em_et_eig(mesh, 10e9, 2, ortho=True)
+    ortho_off = assemble_em_et_eig(mesh, 10e9, 2, ortho=False)
     np.testing.assert_array_equal(ortho_on.mode_beta, ortho_off.mode_beta)
 
 
@@ -420,7 +420,7 @@ def test_unknown_solver_raises() -> None:
     """An unknown ``solver`` value raises ``ValueError``."""
     mesh = _square_mesh()
     with pytest.raises(ValueError, match="unknown solver"):
-        assemble_em_e_tl_eig(mesh, 1e9, 2, solver="bogus")
+        assemble_em_et_eig(mesh, 1e9, 2, solver="bogus")
 
 
 # ── multilevel solver ───────────────────────────────────────────────────────
@@ -451,8 +451,8 @@ def test_multilevel_levels_are_nested_prefixes() -> None:
 def test_multilevel_order1_is_dense() -> None:
     """Order 1 has a single p-level, so multilevel is the dense solve exactly."""
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    dense = assemble_em_e_tl_eig(mesh, 10e9, 1, solver="dense")
-    ml = assemble_em_e_tl_eig(mesh, 10e9, 1, solver="multilevel")
+    dense = assemble_em_et_eig(mesh, 10e9, 1, solver="dense")
+    ml = assemble_em_et_eig(mesh, 10e9, 1, solver="multilevel")
     assert ml.solver == "multilevel"
     assert ml.n_levels == 1
     assert ml.level_sizes == [dense.free_edges.size]
@@ -465,8 +465,8 @@ def test_multilevel_order1_is_dense() -> None:
 def test_multilevel_matches_dense(order) -> None:
     """Multilevel betas agree with the dense generalized solve to round-off."""
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    dense = assemble_em_e_tl_eig(mesh, 10e9, order, solver="dense")
-    ml = assemble_em_e_tl_eig(mesh, 10e9, order, solver="multilevel")
+    dense = assemble_em_et_eig(mesh, 10e9, order, solver="dense")
+    ml = assemble_em_et_eig(mesh, 10e9, order, solver="multilevel")
     assert ml.solver == "multilevel"
     assert ml.n_levels >= 2
     # Finest level (last) equals all free DOFs; coarsest (first) is smaller.
@@ -477,8 +477,8 @@ def test_multilevel_matches_dense(order) -> None:
         ml.mode_beta, dense.mode_beta, rtol=1e-7, atol=1e-7
     )
     # n_modes override also matches.
-    ml_n = assemble_em_e_tl_eig(mesh, 10e9, order, solver="multilevel", n_modes=2)
-    dense_n = assemble_em_e_tl_eig(mesh, 10e9, order, solver="dense", n_modes=2)
+    ml_n = assemble_em_et_eig(mesh, 10e9, order, solver="multilevel", n_modes=2)
+    dense_n = assemble_em_et_eig(mesh, 10e9, order, solver="dense", n_modes=2)
     assert ml_n.n_modes == 2
     np.testing.assert_allclose(
         ml_n.mode_beta, dense_n.mode_beta, rtol=1e-7, atol=1e-7
@@ -488,7 +488,7 @@ def test_multilevel_matches_dense(order) -> None:
 @pytest.mark.triangle
 def test_multilevel_vectors_are_b_orthonormal() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    ml = assemble_em_e_tl_eig(mesh, 10e9, 2, solver="multilevel")
+    ml = assemble_em_et_eig(mesh, 10e9, 2, solver="multilevel")
     _, B_schur = _reduced_pencil(ml)
     np.testing.assert_allclose(
         ml.mode_vec.T @ B_schur @ ml.mode_vec,
@@ -500,10 +500,10 @@ def test_multilevel_vectors_are_b_orthonormal() -> None:
 @pytest.mark.triangle
 def test_multilevel_prev_beta_tracks_sweep() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    base = assemble_em_e_tl_eig(mesh, 10e9, 2, solver="multilevel")
+    base = assemble_em_et_eig(mesh, 10e9, 2, solver="multilevel")
     permutation = [3, 1, 4, 0, 2]
     prev = base.mode_beta[permutation]
-    tracked = assemble_em_e_tl_eig(
+    tracked = assemble_em_et_eig(
         mesh, 10e9, 2, solver="multilevel", prev_beta=prev
     )
     np.testing.assert_allclose(tracked.mode_beta, prev, atol=1e-10)
@@ -512,7 +512,7 @@ def test_multilevel_prev_beta_tracks_sweep() -> None:
 @pytest.mark.triangle
 def test_multilevel_stats_populated() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
-    ml = assemble_em_e_tl_eig(mesh, 10e9, 2, solver="multilevel")
+    ml = assemble_em_et_eig(mesh, 10e9, 2, solver="multilevel")
     assert ml.solver == "multilevel"
     assert ml.n_levels == len(ml.level_sizes)
     assert ml.n_levels >= 2

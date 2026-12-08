@@ -116,7 +116,7 @@ def _mesh_counts(path: Path) -> tuple:
     "model, assembly, argv",
     [
         ("ModelScatteringVoid.poly", "em_ez_fw", ["+f", "299792458", "+p", "2"]),
-        ("WR90_TL.poly", "em_e_tl_eig", ["+f", "1e10", "+p", "2"]),
+        ("WR90_TL.poly", "em_et_eig", ["+f", "1e10", "+p", "2"]),
     ],
 )
 def test_2d_drivers_apply_h_ord(

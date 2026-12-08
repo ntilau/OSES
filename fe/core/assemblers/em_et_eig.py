@@ -20,7 +20,7 @@ ascending cutoff wavenumber and reported as
     \\alpha = \\operatorname{Im}\\sqrt{k_0^2 - k_c^2}, \\qquad
     k_c = \\sqrt{|k_0^2 - (\\beta + j\\alpha)^2|}.
 
-``EMETLEigSystem.mode_beta`` stores ``beta + 1j*alpha`` (the waveport
+``EMETEigSystem.mode_beta`` stores ``beta + 1j*alpha`` (the waveport
 convention: real part is propagation, imaginary part attenuation).  The mode
 vectors are B-orthonormalized exactly as in the reference implementation
 
@@ -81,11 +81,11 @@ from .port_pencil import (
     solve_reduced_pencil,
 )
 
-__all__ = ["EMETLEigSystem", "assemble_em_e_tl_eig"]
+__all__ = ["EMETEigSystem", "assemble_em_et_eig"]
 
 
 @dataclass
-class EMETLEigSystem:
+class EMETEigSystem:
     """Everything the cross-section eigenproblem produced at one frequency."""
 
     mesh: object
@@ -393,7 +393,7 @@ def _solve_multilevel(A_tt, B_schur, positions, num_modes, kk, numt):
     return lam_l, V, stats
 
 
-def assemble_em_e_tl_eig(
+def assemble_em_et_eig(
     mesh,
     freq: float,
     order: int = 1,
@@ -407,7 +407,7 @@ def assemble_em_e_tl_eig(
     prev_beta: Optional[np.ndarray] = None,
     use_t_block: Optional[bool] = None,
     t_block: Optional[bool] = None,
-) -> EMETLEigSystem:
+) -> EMETEigSystem:
     """Assemble and (by default) solve the transmission-line eigenproblem.
 
     Parameters
@@ -451,13 +451,13 @@ def assemble_em_e_tl_eig(
     """
     if getattr(mesh, "n_tetras", 0) > 0:
         raise RuntimeError(
-            "em_e_tl_eig requires a 2D cross-section mesh "
+            "em_et_eig requires a 2D cross-section mesh "
             "(use +formula em_e_fw for 3D)"
         )
     for bc in mesh.boundaries:
         if bc.type == "WavePort":
             raise RuntimeError(
-                "em_e_tl_eig does not support models with waveport boundaries; "
+                "em_et_eig does not support models with waveport boundaries; "
                 "use +formula em_ez_fw for driven 2D waveport simulation"
             )
 
@@ -495,7 +495,7 @@ def assemble_em_e_tl_eig(
     if shift is None:
         shift = -kk * maxepsr * maxmur
 
-    system = EMETLEigSystem(
+    system = EMETEigSystem(
         mesh=mesh,
         freq=freq,
         order=order,

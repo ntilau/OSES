@@ -1,4 +1,4 @@
-#Formula EM_E_TL_EIG
+#Formula EM_ET_EIG
 # NODES: num_nodes  dim  num_attributes  num_markers
 # idx  x  y  z  marker
 6 2 1 1

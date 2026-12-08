@@ -1,6 +1,6 @@
 """Shared reduced-pencil eigensolver used by the waveport and cross-section paths.
 
-Both ``em_e_fw``'s wave-port mode computation and ``em_e_tl_eig``'s 2D
+Both ``em_e_fw``'s wave-port mode computation and ``em_et_eig``'s 2D
 cross-section eigenproblem solve the same reduced generalized pencil
 
 .. math::

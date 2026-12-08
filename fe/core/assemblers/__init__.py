@@ -23,7 +23,7 @@ from .em_e_fw_eig import EMEEigSystem, assemble_em_e_fw_eig
 from .em_e_fw_nl import assemble_em_e_fw_nl
 from .em_v_qs import EMVSystem, assemble_em_v_qs, assemble_em_v_qs_3d
 from .em_a_qs import EMASystem, assemble_em_a_qs, assemble_em_a_qs_3d
-from .em_e_tl_eig import EMETLEigSystem, assemble_em_e_tl_eig
+from .em_et_eig import EMETEigSystem, assemble_em_et_eig
 from .em_et_fw import EMTESystem, WavePort, assemble_em_et_fw
 from .em_ez_fw import EMTMSystem, WavePort, assemble_em_ez_fw
 from .errors import NullRightHandSideError
@@ -44,7 +44,7 @@ __all__ = [
     "NullRightHandSideError",
     "compute_waveguide_modes",
     "EMVSystem",
-    "EMETLEigSystem",
+    "EMETEigSystem",
     "EMTMSystem",
     "EMTESystem",
     "WavePort",
@@ -56,7 +56,7 @@ __all__ = [
     "assemble_em_e_fw_eig",
     "assemble_em_e_fw_nl",
     "assemble_em_v_qs",
-    "assemble_em_e_tl_eig",
+    "assemble_em_et_eig",
     "assemble_em_et_fw",
     "assemble_em_ez_fw",
     "assemble_mixed_poisson",

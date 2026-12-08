@@ -72,29 +72,29 @@ touching it):**
 - **Assemblers** (`fe/core/assemblers/`) each expose `assemble_*(mesh, freq,
   p_ord, ..., solve=True)` returning a system object. The system classes are:
   `EMESystem` (`em_e_fw`), `EMAVSystem` (`em_av_fw`),
-  `EMTMSystem` (`em_ez_fw`), `EMTESystem` (`em_et_fw`), `EMETLEigSystem`
-  (`em_e_tl_eig`), `EMEEigSystem` (`em_e_fw_eig`), `EMVSystem` (`em_v_qs`),
+  `EMTMSystem` (`em_ez_fw`), `EMTESystem` (`em_et_fw`), `EMETEigSystem`
+  (`em_et_eig`), `EMEEigSystem` (`em_e_fw_eig`), `EMVSystem` (`em_v_qs`),
   `EMASystem` (`em_a_qs`), `EMDVSystem` (`em_dv_qs`). Reference kernels
   live in `shape`, `shape3d`, `shape_hdiv`, `quadrature`,
   `quadrature_tables3d`, `element_matrix`, `dof`.
 
-The `eigen` subcommand selects `em_e_tl_eig` when no formulation flag is given.
+The `eigen` subcommand selects `em_et_eig` when no formulation flag is given.
 For a 3D model it delegates to the waveport eigenmode path; for a 2D model it
 solves the cross-section eigenproblem.
 
 **Formulation map** (`fe/api.py` `FORMULATION_PHASE`):
-`em_ez_fw`=2, `em_e_fw`=6, `em_e_tl_eig`=7, `em_e_fw_eig`=7,
+`em_ez_fw`=2, `em_e_fw`=6, `em_et_eig`=7, `em_e_fw_eig`=7,
 `em_et_fw`=8, `em_v_qs`=11,
 `em_av_fw`=12, `em_dv_qs`=13, `em_a_qs`=14.
 
 Registered drivers: `em_av_fw`, `em_ez_fw`, `em_e_fw`, `em_e_fw_eig`,
-`em_e_tl_eig`, `em_et_fw`, `em_v_qs`, `em_dv_qs`, `em_a_qs`.
+`em_et_eig`, `em_et_fw`, `em_v_qs`, `em_dv_qs`, `em_a_qs`.
 Note `em_e_fw_eig` is registered but absent from `ASSEMBLY_TYPES`, so it is
 reachable programmatically (and by tests), not through `+formula`.
 
 **2D formulations.** `em_ez_fw` is scalar transverse-M Helmholtz; `em_et_fw` is the
 transverse-E H(curl) solver using in-plane vector edge elements and TFE ports;
-`em_e_tl_eig` computes cross-section modes. `em_v_qs` uses nodal P1 triangles
+`em_et_eig` computes cross-section modes. `em_v_qs` uses nodal P1 triangles
 (polynomial order is ignored, matching the C++). `em_a_qs` solves the
 magnetostatic vector-potential Poisson equation `∇·∇A = J` with currents on
 conductors via `+cur <bnd> <I>`.

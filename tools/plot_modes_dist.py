@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt
 import matplotlib.tri as tri
 
 from fe.mesh.mesh2d import mesh_from_poly
-from fe.core.assemblers.em_e_tl_eig import (
+from fe.core.assemblers.em_et_eig import (
     _assemble_blocks,
     _bc_type_map,
     _dirichlet_dofs,
