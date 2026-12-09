@@ -37,6 +37,8 @@ from __future__ import annotations
 
 import logging
 import re
+import struct
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -54,6 +56,7 @@ __all__ = [
     "read_bc3d",
     "mesh3d_from_cst",
     "read_cst_metadata",
+    "parse_cst_materials",
 ]
 
 #: CST boundary code -> ElectroSoft boundary type.
@@ -316,8 +319,150 @@ def read_tet(tet_path: str | Path) -> _CstTetMesh:
     )
 
 
+# ---------------------------------------------------------------------------
+# CST ``.cst`` binary container parser
+# ---------------------------------------------------------------------------
+
+#: Local file header signature inside a CST ``.cst`` container.
+_CST_LOCAL_SIG = b"DE\x03\x04"
+
+#: Fixed-size prefix of a ``DE\x03\x04`` local header (before the variable-length
+#: filename): sig(4) + ver(2) + flags(2) + method(2) + time(2) + date(2) +
+#: crc32(4) + reserved(4) + comp_size(4) + uncomp_size(4) + fname_len(4) = 30.
+_CST_HEADER_SIZE = 30
+
+
+def _parse_cst_container(cst_path: Path) -> Dict[str, bytes]:
+    """Parse a CST ``.cst`` binary container into a ``{name: content}`` map.
+
+    The container uses ``DE\\x03\\x04`` local-file-header signatures (cf. ZIP's
+    ``PK\\x03\\x04``) with raw-deflate (``wbits=-15``) compressed entries.  Each
+    entry holds one embedded file such as ``Model/3D/Model.mod``.
+    """
+    data = cst_path.read_bytes()
+    entries: Dict[str, bytes] = {}
+    idx = 0
+    n = len(data)
+    while idx <= n - 4:
+        if data[idx : idx + 4] != _CST_LOCAL_SIG:
+            idx += 1
+            continue
+        if idx + _CST_HEADER_SIZE > n:
+            break
+        comp_size = struct.unpack_from("<I", data, idx + 22)[0]
+        uncomp_size = struct.unpack_from("<I", data, idx + 26)[0]
+        fname_len = struct.unpack_from("<I", data, idx + 30)[0]
+        if fname_len == 0 or fname_len > 4096:
+            idx += 1
+            continue
+        if idx + _CST_HEADER_SIZE + fname_len + comp_size > n:
+            idx += 1
+            continue
+        fname = data[idx + 34 : idx + 34 + fname_len].decode("utf-8", errors="replace")
+        comp_data = data[idx + 34 + fname_len : idx + 34 + fname_len + comp_size]
+        try:
+            d = zlib.decompressobj(-15)  # raw deflate
+            entries[fname] = d.decompress(comp_data)
+        except zlib.error:
+            pass
+        idx += _CST_HEADER_SIZE + fname_len + comp_size
+    return entries
+
+
+def _parse_mod_materials(mod_text: str) -> Dict[str, Tuple[float, float, float, float]]:
+    """Extract ``(epsr, mur, sigma, tand)`` per material name from CST ``.mod`` text.
+
+    The ``.mod`` macro language defines materials in ``With Background`` and
+    ``With Material`` blocks via ``.Epsilon`` / ``.Mue`` / ``.Conductivity`` /
+    ``.LossTangent`` properties.  Returns a dict mapping material name to the
+    property tuple.  The background block is stored under the key ``"Background"``.
+    """
+    materials: Dict[str, Tuple[float, float, float, float]] = {}
+    lines = mod_text.splitlines()
+    n = len(lines)
+    i = 0
+    current_name: Optional[str] = None
+    current_epsr: Optional[float] = None
+    current_mur: Optional[float] = None
+    current_sigma: Optional[float] = None
+    current_tand: Optional[float] = None
+
+    def flush() -> None:
+        nonlocal current_name, current_epsr, current_mur, current_sigma, current_tand
+        if current_name is not None and current_epsr is not None and current_mur is not None:
+            sigma = current_sigma if current_sigma is not None else 0.0
+            tand = current_tand if current_tand is not None else 0.0
+            materials[current_name] = (current_epsr, current_mur, sigma, tand)
+        current_name = None
+        current_epsr = None
+        current_mur = None
+        current_sigma = None
+        current_tand = None
+
+    _num_re = re.compile(r'"?([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)"?\s*$')
+    while i < n:
+        line = lines[i].strip()
+        low = line.lower()
+        if low.startswith("with background") or low.startswith("with material"):
+            flush()
+            # With Material "name"  -> extract the name
+            if low.startswith("with material"):
+                m = re.search(r'"([^"]*)"', line)
+                current_name = m.group(1) if m else "Material"
+            else:
+                current_name = "Background"
+        elif current_name is not None:
+            if low.startswith(".epsilon"):
+                m = _num_re.search(line)
+                if m:
+                    current_epsr = float(m.group(1))
+            elif low.startswith(".mue"):
+                m = _num_re.search(line)
+                if m:
+                    current_mur = float(m.group(1))
+            elif low.startswith(".conductivity"):
+                m = _num_re.search(line)
+                if m:
+                    current_sigma = float(m.group(1))
+            elif low.startswith(".losstandent") or low.startswith(".loss_tangent"):
+                m = _num_re.search(line)
+                if m:
+                    current_tand = float(m.group(1))
+            elif line == "end with":
+                flush()
+        i += 1
+    flush()
+    return materials
+
+
+def parse_cst_materials(cst_path: str | Path) -> Dict[str, Tuple[float, float, float, float]]:
+    """Parse material properties from a CST ``.cst`` project file.
+
+    Returns ``{material_name: (epsr, mur, sigma, tand)}``.  The background
+    material is keyed as ``"Background"``.  Empty if no material data is found
+    or the file cannot be parsed.
+    """
+    try:
+        entries = _parse_cst_container(Path(cst_path))
+    except Exception:
+        logger.debug("Failed to parse CST container %s", cst_path, exc_info=True)
+        return {}
+
+    materials: Dict[str, Tuple[float, float, float, float]] = {}
+    for name, content in entries.items():
+        if not name.endswith("/Model.mod") and not name.endswith("\\Model.mod"):
+            continue
+        try:
+            text = content.decode("utf-8", errors="replace")
+        except Exception:
+            continue
+        materials.update(_parse_mod_materials(text))
+    return materials
+
+
 def read_bc3d(
     bc_path: str | Path,
+    cst_materials: Optional[Dict[str, Tuple[float, float, float, float]]] = None,
 ) -> Tuple[Dict[int, Solid], List[Boundary], List[Tuple[int, int]]]:
     """Parse a CST ``bc3d.tet`` file into materials, boundaries, and port defs.
 
@@ -377,18 +522,35 @@ def read_bc3d(
                         name = lines[index].strip()
                         index += 1
                 solid_name = name or f"MediaCode {media} ({_MEDIA_CODE_NAMES.get(media, '?')})"
-                logger.warning(
-                    "CST material %r (media code %d): no epsr/mur in .tet; "
-                    "defaulting to epsr=1, mur=1",
-                    solid_name,
-                    media,
-                )
+                # Resolve material properties: explicit .cst definition first,
+                # then the Background fallback, then hardcoded defaults.
+                epsr, mur, sigma, tand = 1.0, 1.0, 0.0, 0.0
+                if cst_materials:
+                    if name and name in cst_materials:
+                        epsr, mur, sigma, tand = cst_materials[name]
+                    elif "Background" in cst_materials:
+                        epsr, mur, sigma, tand = cst_materials["Background"]
+                    else:
+                        logger.warning(
+                            "CST material %r (media code %d): no epsr/mur in .cst; "
+                            "defaulting to epsr=1, mur=1",
+                            solid_name,
+                            media,
+                        )
+                else:
+                    logger.warning(
+                        "CST material %r (media code %d): no epsr/mur in .tet or .cst; "
+                        "defaulting to epsr=1, mur=1",
+                        solid_name,
+                        media,
+                    )
                 materials[gid] = Solid(
                     name=solid_name,
-                    epsr=1.0,
-                    mur=1.0,
-                    sigma=0.0,
-                    tand=0.0,
+                    epsr=epsr,
+                    mur=mur,
+                    sigma=sigma,
+                    tand=tand,
+                    material=name,
                     label=gid,
                 )
             else:
@@ -466,6 +628,14 @@ def mesh3d_from_cst(
         candidate = tet_path.with_name("bc" + tet_path.name)
         bc_path = candidate if candidate.is_file() else None
 
+    # Look for a CST ``.cst`` project file next to the mesh to read material
+    # properties (epsr/mur/sigma/tand) instead of hardcoding defaults.
+    cst_path: Optional[Path] = None
+    for cand in tet_path.parent.glob("*.cst"):
+        cst_path = cand
+        break
+    cst_materials = parse_cst_materials(cst_path) if cst_path is not None else {}
+
     mesh_data = read_tet(tet_path)
 
     # Remap raw 1-based CST ids to 0-based row indices.
@@ -505,7 +675,7 @@ def mesh3d_from_cst(
     boundaries: List[Boundary] = []
     port_defs: List[Tuple[int, int, float]] = []
     if bc_path is not None:
-        materials, boundaries, port_defs = read_bc3d(bc_path)
+        materials, boundaries, port_defs = read_bc3d(bc_path, cst_materials=cst_materials)
         # 1D object port definitions (e.g. ``1 + 1 139``) reference CST face ids.
         # Override the face label with a unique port label so the assembler can
         # find it as a LumpedPort boundary.  Port labels start at 1000000 to avoid
@@ -545,10 +715,17 @@ def read_cst_metadata(tet_path: str | Path, name: Optional[str] = None) -> Model
     path = Path(tet_path)
     mesh_data = read_tet(path)
 
+    # Look for a CST ``.cst`` project file next to the mesh for material data.
+    cst_path: Optional[Path] = None
+    for cand in path.parent.glob("*.cst"):
+        cst_path = cand
+        break
+    cst_materials = parse_cst_materials(cst_path) if cst_path is not None else {}
+
     bc_path = path.with_name("bc" + path.name)
     materials, boundaries, port_defs = ({}, [], [])
     if bc_path.is_file():
-        materials, boundaries, port_defs = read_bc3d(bc_path)
+        materials, boundaries, port_defs = read_bc3d(bc_path, cst_materials=cst_materials)
         # Add LumpedPort boundaries for 1D object port definitions.
         for port_index, (ref_id, num_modes, impedance) in enumerate(port_defs):
             boundaries.append(

@@ -122,6 +122,9 @@ class ModelInfo:
     solids: List[Solid] = field(default_factory=list)
     boundaries: List[Boundary] = field(default_factory=list)
     bbox: Optional[Tuple[Tuple[float, ...], Tuple[float, ...]]] = None
+    #: Frequency (Hz) declared in the model file, e.g. the HFSS setup
+    #: ``Frequency=`` field.  ``None`` when the model file declares none.
+    frequency: Optional[float] = None
 
     def as_dict(self) -> dict:
         return {
@@ -137,6 +140,7 @@ class ModelInfo:
             "solids": [s.as_dict() for s in self.solids],
             "boundaries": [b.as_dict() for b in self.boundaries],
             "bbox": None if self.bbox is None else [list(self.bbox[0]), list(self.bbox[1])],
+            "frequency": self.frequency,
         }
 
 

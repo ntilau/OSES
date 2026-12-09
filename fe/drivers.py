@@ -706,6 +706,7 @@ def run_em_e_fw(plan: api.RunPlan, log=None) -> SolverResult:
             relax=options.relax,
             solve=not options.matlab,
             eig_tol=options.eig_tol,
+            eig_solver=options.eig_solver,
             solver=solver_opts,
             log=log,
         )

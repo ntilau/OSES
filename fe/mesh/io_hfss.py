@@ -97,6 +97,22 @@ def _strip_quotes(value: str) -> str:
     return value
 
 
+def _parse_hfss_freq(raw: str) -> float:
+    """Parse an HFSS frequency value like ``'38GHz'`` or ``'7.5GHz'`` into Hz.
+
+    Strips surrounding quotes, then interprets an optional unit suffix
+    (GHz, MHz, kHz, Hz).  Bare numbers are treated as Hz.
+    """
+    text = _strip_quotes(raw).strip()
+    match = re.match(r"^([0-9.]+(?:[eE][+-]?\d+)?)\s*(GHz|MHz|kHz|Hz)?$", text, re.IGNORECASE)
+    if not match:
+        raise ValueError(f"cannot parse HFSS frequency {raw!r}")
+    value = float(match.group(1))
+    unit = (match.group(2) or "Hz").lower()
+    multiplier = {"hz": 1.0, "khz": 1e3, "mhz": 1e6, "ghz": 1e9}[unit]
+    return value * multiplier
+
+
 _BEGIN_RE = re.compile(r"^\s*\$begin\s+'([^']+)'\s*$")
 _END_RE = re.compile(r"^\s*\$end\s+'([^']+)'\s*$")
 _KV_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
@@ -142,6 +158,7 @@ class HfssProject:
     materials: Dict[str, _HfssMaterial] = field(default_factory=dict)
     parts: List[_HfssPart] = field(default_factory=list)
     boundaries: List[_HfssBoundary] = field(default_factory=list)
+    frequency: Optional[float] = None  # Hz, from Setup ``Frequency='..GHz'``
 
 
 def read_hfss(hfss_path: str | Path) -> HfssProject:
@@ -160,14 +177,23 @@ def read_hfss(hfss_path: str | Path) -> HfssProject:
     part: Optional[_HfssPart] = None
     boundary: Optional[_HfssBoundary] = None
     in_attr = in_op = False
+    setup_seen = False  # only the first Setup child of SolveSetups is used
 
     for line in lines:
         s = line.strip()
         begin = _BEGIN_RE.match(s)
         if begin:
             name = begin.group(1)
-            if name in ("Materials", "ToplevelParts", "Boundaries"):
+            if name in ("Materials", "ToplevelParts", "Boundaries", "SolveSetups"):
                 stack.append(name)
+            elif (
+                stack
+                and stack[-1] == "SolveSetups"
+                and name.startswith("Setup")
+                and not setup_seen
+            ):
+                setup_seen = True
+                stack.append(("setup", name))
             elif stack and stack[-1] == "Materials":
                 material = _HfssMaterial(name=_strip_quotes(name))
                 stack.append(("mat", name))
@@ -207,6 +233,8 @@ def read_hfss(hfss_path: str | Path) -> HfssProject:
                     assert boundary is not None
                     project.boundaries.append(boundary)
                     boundary = None
+                elif kind[0] == "setup":
+                    pass  # setup section closed
             elif stack and stack[-1] == name:
                 stack.pop()
             continue
@@ -236,6 +264,12 @@ def read_hfss(hfss_path: str | Path) -> HfssProject:
                     part.part_id = int(val)
                 except ValueError:
                     pass
+            if stack and isinstance(stack[-1], tuple) and stack[-1][0] == "setup":
+                if key == "Frequency" and project.frequency is None:
+                    try:
+                        project.frequency = _parse_hfss_freq(val)
+                    except ValueError:
+                        pass
 
         if boundary is not None:
             if key := _bound_scalar(s, boundary):
@@ -627,4 +661,5 @@ def read_hfss_metadata(
         n_faces=len(faces_raw),
         solids=sorted(materials.values(), key=lambda solid: solid.label),
         boundaries=boundaries,
+        frequency=project.frequency,
     )

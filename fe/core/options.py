@@ -121,6 +121,10 @@ class Options:
     h_ord: int = 0
     p_ord: int = 1
     freq: float = 5e9
+    #: True when ``+f``/``+fs``/positional frequency was given on the CLI;
+    #: when False, a model-declared frequency (e.g. from an HFSS ``.hfss``
+    #: setup) may be used as the default.
+    freq_explicit: bool = False
     l_freq: float = 0.0
     h_freq: float = 0.0
     n_freqs: int = 1
@@ -404,7 +408,7 @@ def parse_argv(argv: Sequence[str]) -> Options:
             opt.h_freq = cpp_stod(values[1])
             opt.n_freqs = cpp_stoull(values[2])
             opt.freq = opt.l_freq
-            freq_explicit = True
+            opt.freq_explicit = True
             index += 4
             continue
         if token == "+gmres":
@@ -582,7 +586,7 @@ def parse_argv(argv: Sequence[str]) -> Options:
                 opt.solver = normalize_solver(value)
             elif token == "+f":
                 opt.freq = cpp_stod(value)
-                freq_explicit = True
+                opt.freq_explicit = True
             elif token == "+p":
                 opt.p_ord = cpp_stoull(value)
             elif token == "+h":
@@ -608,9 +612,9 @@ def parse_argv(argv: Sequence[str]) -> Options:
                 opt.name = token
             elif _looks_numeric(token):
                 opt.positional_freqs.append(float(token))
-                if not freq_explicit:
+                if not opt.freq_explicit:
                     opt.freq = float(token)
-                    freq_explicit = True
+                    opt.freq_explicit = True
                     warnings.warn(
                         f"positional frequency {token} is deprecated; use +f {token}",
                         DeprecationWarning,

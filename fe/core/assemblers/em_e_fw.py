@@ -385,6 +385,7 @@ def _port_modes(
     n_modes: Optional[int] = None,
     shift: Optional[float] = None,
     eig_tol: float = 0.0,
+    eig_solver: str = "arpack",
 ) -> FDPort:
     """``assembler::compute_waveport_modes`` for a single boundary.
 
@@ -477,7 +478,7 @@ def _port_modes(
     A_tt, B_schur = _port_reduced_pencil(tmpA, tmpB, numt, numz)
 
     lam, vectors, _label = solve_reduced_pencil(
-        A_tt, B_schur, kk, shift, nmodes, eig_tol, "arpack"
+        A_tt, B_schur, kk, shift, nmodes, eig_tol, eig_solver
     )
 
     beta, mode_vec, mode_vecf, mode_lambda = postprocess_modes(
@@ -595,6 +596,7 @@ def assemble_em_e_fw(
     e_inc: Optional[Sequence[float]] = None,
     k_inc: Optional[Sequence[float]] = None,
     eig_tol: float = 0.0,
+    eig_solver: str = "arpack",
     solver: Optional[SolverOptions] = None,
     log=None,
     #: Domain decomposition: number of subdomains (``>1`` activates Schur-DD).
@@ -708,6 +710,7 @@ def assemble_em_e_fw(
         port = _port_modes(
             mesh, bc, order, k0, kk, freq, dirdofs, dirdofv, dofnum,
             eig_tol=eig_tol,
+            eig_solver=eig_solver,
         )
         doftoLeave[port.edges] = False
         ports.append(port)

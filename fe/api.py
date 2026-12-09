@@ -176,6 +176,10 @@ def plan_run(
         raise UsageError("Project name is required")
 
     model = load_model(options.name, data=data)
+    # When the user did not give +f/+fs and the model file declares a
+    # frequency (e.g. an HFSS .hfss setup ``Frequency='38GHz'``), use it.
+    if not options.freq_explicit and model.frequency is not None:
+        options.freq = model.frequency
     assembly = effective_assembly(options, model)
     # ``preprocessing::preprocessing`` calls ``detectFormula`` only while the
     # CLI still holds the default ``em_e_fw`` (an explicit ``+formula`` skips
