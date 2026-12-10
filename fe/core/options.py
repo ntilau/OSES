@@ -40,6 +40,7 @@ SOLVER_TYPES = ("direct", "gmres")
 #: to the default em_e_fw in normalize_assembly.
 _FORMULA_ALIASES: Dict[str, str] = {}
 
+
 class UsageError(ValueError):
     """Raised when a flag is missing a required value."""
 
@@ -102,15 +103,81 @@ def _as_bool(value: str) -> bool:
     """C++ ``getB``: only the exact string ``"1"`` is true."""
     return value == "1"
 
+
+# ── Nested configuration objects ────────────────────────────────────────────
+#
+# The flat :class:`Options` god-object is organized into nested config
+# dataclasses.  Each nested object owns a cluster of formerly-top-level fields;
+# the flat names survive as properties on :class:`Options` so existing readers
+# (drivers, CLI, tests) keep working unchanged.
+
+@dataclass
+class MultigridOptions:
+    """p-multigrid-preconditioned iterative solve controls (``+mg``).
+
+    Mirrors the flat ``mg``, ``mg_damping``, ``mg_sweeps``, ``mg_smoother``,
+    ``mg_min_dof`` fields of :class:`Options`.
+    """
+
+    enabled: bool = False
+    """Whether p-multigrid preconditioning is active (``+mg``)."""
+    damping: float = 0.4
+    """Damped-Jacobi factor (capped by ``1/rho``)."""
+    sweeps: int = 2
+    """Pre/post sweeps per multigrid level."""
+    smoother: str = "jacobi"
+    """``'jacobi'``, ``'chebyshev'``, or ``'sgs'`` smoothing."""
+    min_dof: int = 5000
+    """Systems smaller than this stay on the direct solver."""
+
+
+@dataclass
+class DDOptions:
+    """Domain decomposition controls (``+dd``).
+
+    Mirrors the flat ``dd``, ``n_dd``, ``dd_preconditioner``,
+    ``dd_robin_order``, ``dd_robin_beta_scale`` fields of :class:`Options`.
+    """
+
+    enabled: bool = False
+    """Whether domain decomposition is active (``+dd <n>``)."""
+    n_dd: int = 0
+    """Number of geometric subdomains (0/1 = no partitioning)."""
+    preconditioner: str = "dd_gs"
+    """``'dd_gs'``/``'dd_jacobi'`` (Robin GMRES), ``'gs'``/``'jacobi'``
+    (direct Schur interface relaxation)."""
+    robin_order: int = 1
+    """Robin transmission-condition order (1 = first-order, 2 = second-order)."""
+    robin_beta_scale: float = 1.0
+    """Scale of the second-order Robin coefficient (only for order >= 2)."""
+
+
+@dataclass
+class SweepOptions:
+    """Frequency sweep controls (``+fs`` / ``+l_freq`` / ``+h_freq`` / ``+n_freqs``)."""
+
+    l_freq: float = 0.0
+    """Sweep low frequency [Hz]."""
+    h_freq: float = 0.0
+    """Sweep high frequency [Hz]."""
+    n_freqs: int = 1
+    """Number of sweep points."""
+    freq_explicit: bool = False
+    """True when ``+f``/``+fs``/positional frequency was given on the CLI."""
+
+
 @dataclass
 class Options:
     """Solver options shared by the CLI, API, and oracle harness.
 
     Field names and defaults mirror ``cpp/include/option.h``; the trailing
-    group holds Python-only controls.
+    group holds Python-only controls.  The ``mg``/``dd``/``sweep`` clusters
+    are stored in nested config objects (see :class:`MultigridOptions`,
+    :class:`DDOptions`, :class:`SweepOptions`) and remain reachable under
+    their historical flat names via properties.
     """
 
-    # C++ option members
+    # C++ option members (flat fields not part of a nested config)
     solver: str = "direct"
     assembly: str = "em_e_fw"
     name: str = ""
@@ -121,15 +188,9 @@ class Options:
     h_ord: int = 0
     p_ord: int = 1
     freq: float = 5e9
-    #: True when ``+f``/``+fs``/positional frequency was given on the CLI;
-    #: when False, a model-declared frequency (e.g. from an HFSS ``.hfss``
-    #: setup) may be used as the default.
-    freq_explicit: bool = False
-    l_freq: float = 0.0
-    h_freq: float = 0.0
-    n_freqs: int = 1
-    n_harm: int = 0
-    relax: float = 0.0
+    n_jor_gs: bool = True
+    #: Whether block-Gauss-Seidel (``True``) or block-Jacobi (``False``) is
+    #: used as the DD Krylov relaxation.
     E: List[float] = _dc_field(default_factory=lambda: [0.0, 0.0, 0.0])
     k: List[float] = _dc_field(default_factory=lambda: [0.0, 0.0, 0.0])
     einc: bool = False
@@ -140,46 +201,26 @@ class Options:
     poly: bool = True
     poly_cmd: str = ""
     href_cmd: str = ""
-    dd: bool = False
-    n_jor_gs: bool = True
-    n_dd: int = 0
-    nl: bool = False
+    n_harm: int = 0
+    relax: float = 0.0
     power: float = 1.0
     Vbnd: Dict[str, float] = _dc_field(default_factory=dict)
     cli_override: Dict[str, str] = _dc_field(default_factory=dict)
 
-    # Python-only controls
+    # Python-only controls (flat fields not part of a nested config)
     tfe: bool = True
     sparam: bool = True
     sgl: bool = False
     quiet: bool = False
     gmres_restart: int = 0
-    #: p-multigrid-preconditioned iterative solve (``+mg``).
-    mg: bool = False
-    #: Damped-Jacobi factor and pre/post sweeps per level.
-    mg_damping: float = 0.4
-    mg_sweeps: int = 2
-    mg_smoother: str = "jacobi"
-    #: Systems smaller than this stay on the direct solver.
-    mg_min_dof: int = 5000
     n_modes: int = 0
+    nl: bool = False
+    """Kerr nonlinear harmonic balance active (``+nl``)."""
     nl_mtrl_name: str = ""
     kerr: float = 0.0
-    #: DD solve mode.  Default is the Robin-TC preconditioned GMRES
-    #: (block-Gauss-Seidel); ``+gs``/``+jc`` switch to the direct Schur path,
-    #: while ``+ddjc``/``+ddgs`` pick the Robin block-Jacobi / block-Gauss-Seidel.
-    dd_preconditioner: str = "dd_gs"
-    #: Robin transmission-condition order (``+ddrobin``): 1 = first-order
-    #: ``alpha = -j*k0`` (Floch 2013 Eq. 7, default), 2 = second-order with
-    #: the surface curl-curl term (Rawat & Lee 2010).
-    dd_robin_order: int = 1
-    #: Scale of the second-order Robin coefficient (``+ddrobinbeta``): only
-    #: used when ``dd_robin_order >= 2``.  Default 1.0 gives ``beta = -j/k0``.
-    dd_robin_beta_scale: float = 1.0
     #: Mixed-precision direct solver (``+mxd``): factor the monolithic direct
     #: system or DD subdomain blocks in single precision with SuperLU and
-    #: recover double precision by iterative refinement.  Faster for large
-    #: factorisations; peak memory is not necessarily lower.
+    #: recover double precision by iterative refinement.
     mxd: bool = False
     #: ``em_dv_qs``: constant source density ``f`` in ``div u = f``.
     source: float = 0.0
@@ -212,6 +253,16 @@ class Options:
     extra_positionals: List[str] = _dc_field(default_factory=list)
     extra: Dict[str, str] = _dc_field(default_factory=dict)
     formula_explicit: bool = False
+    #: True when the formulation was selected explicitly (CLI flag) rather than
+    #: taken from the model's ``#Formula`` tag.
+
+    # Nested configuration objects (grouped flat fields).  ``repr=False`` keeps
+    # the options summary readable; the flat property names expose the values.
+    _multigrid: MultigridOptions = _dc_field(
+        default_factory=MultigridOptions, repr=False
+    )
+    _dd: DDOptions = _dc_field(default_factory=DDOptions, repr=False)
+    _sweep: SweepOptions = _dc_field(default_factory=SweepOptions, repr=False)
 
     # ── derived values ──────────────────────────────────────────────────────
     def freqs(self) -> List[float]:
@@ -234,18 +285,160 @@ class Options:
         return self.freq == 0.0
 
     def as_dict(self) -> dict:
-        """JSON-friendly dump (used by the oracle harness and tests)."""
-        out = {}
+        """JSON-friendly dump (used by the oracle harness and tests).
+
+        Emits every public option under its historical flat name, whether it
+        is stored directly or backed by a nested config property, so the
+        serialized shape is unchanged by the nesting refactor.
+        """
+        out: dict = {}
         for key, value in self.__dict__.items():
+            if key.startswith("_"):
+                # Nested config object; its values are emitted below under
+                # their flat property names.
+                continue
             if isinstance(value, (list, tuple)):
                 out[key] = list(value)
             elif isinstance(value, dict):
                 out[key] = dict(value)
             else:
                 out[key] = value
+        # Flatten the nested config objects under their flat names.
+        for key in (
+            "mg",
+            "mg_damping",
+            "mg_sweeps",
+            "mg_smoother",
+            "mg_min_dof",
+            "dd",
+            "n_dd",
+            "dd_preconditioner",
+            "dd_robin_order",
+            "dd_robin_beta_scale",
+            "l_freq",
+            "h_freq",
+            "n_freqs",
+            "freq_explicit",
+        ):
+            out[key] = getattr(self, key)
         return out
 
-    # ── CLI parsing / override application ──────────────────────────────────
+    # ── multigrid (``+mg``) ─────────────────────────────────────────────
+    @property
+    def mg(self) -> bool:
+        return self._multigrid.enabled
+
+    @mg.setter
+    def mg(self, value: bool) -> None:
+        self._multigrid.enabled = bool(value)
+
+    @property
+    def mg_damping(self) -> float:
+        return self._multigrid.damping
+
+    @mg_damping.setter
+    def mg_damping(self, value: float) -> None:
+        self._multigrid.damping = float(value)
+
+    @property
+    def mg_sweeps(self) -> int:
+        return self._multigrid.sweeps
+
+    @mg_sweeps.setter
+    def mg_sweeps(self, value: int) -> None:
+        self._multigrid.sweeps = int(value)
+
+    @property
+    def mg_smoother(self) -> str:
+        return self._multigrid.smoother
+
+    @mg_smoother.setter
+    def mg_smoother(self, value: str) -> None:
+        self._multigrid.smoother = str(value)
+
+    @property
+    def mg_min_dof(self) -> int:
+        return self._multigrid.min_dof
+
+    @mg_min_dof.setter
+    def mg_min_dof(self, value: int) -> None:
+        self._multigrid.min_dof = int(value)
+
+    # ── domain decomposition (``+dd``) ──────────────────────────────────
+    @property
+    def dd(self) -> bool:
+        return self._dd.enabled
+
+    @dd.setter
+    def dd(self, value: bool) -> None:
+        self._dd.enabled = bool(value)
+
+    @property
+    def n_dd(self) -> int:
+        return self._dd.n_dd
+
+    @n_dd.setter
+    def n_dd(self, value: int) -> None:
+        self._dd.n_dd = int(value)
+
+    @property
+    def dd_preconditioner(self) -> str:
+        return self._dd.preconditioner
+
+    @dd_preconditioner.setter
+    def dd_preconditioner(self, value: str) -> None:
+        self._dd.preconditioner = str(value)
+
+    @property
+    def dd_robin_order(self) -> int:
+        return self._dd.robin_order
+
+    @dd_robin_order.setter
+    def dd_robin_order(self, value: int) -> None:
+        self._dd.robin_order = int(value)
+
+    @property
+    def dd_robin_beta_scale(self) -> float:
+        return self._dd.robin_beta_scale
+
+    @dd_robin_beta_scale.setter
+    def dd_robin_beta_scale(self, value: float) -> None:
+        self._dd.robin_beta_scale = float(value)
+
+    # ── frequency sweep (``+fs``) ───────────────────────────────────────
+    @property
+    def l_freq(self) -> float:
+        return self._sweep.l_freq
+
+    @l_freq.setter
+    def l_freq(self, value: float) -> None:
+        self._sweep.l_freq = float(value)
+
+    @property
+    def h_freq(self) -> float:
+        return self._sweep.h_freq
+
+    @h_freq.setter
+    def h_freq(self, value: float) -> None:
+        self._sweep.h_freq = float(value)
+
+    @property
+    def n_freqs(self) -> int:
+        return self._sweep.n_freqs
+
+    @n_freqs.setter
+    def n_freqs(self, value: int) -> None:
+        self._sweep.n_freqs = int(value)
+
+    @property
+    def freq_explicit(self) -> bool:
+        return self._sweep.freq_explicit
+
+    @freq_explicit.setter
+    def freq_explicit(self, value: bool) -> None:
+        self._sweep.freq_explicit = bool(value)
+
+    # ── CLI parsing / override application ──────────────────────────────
 
     def apply_overrides(self) -> None:
         """Port of ``option::apply_cli``. Applies ``cli_override`` mappings.
@@ -659,6 +852,7 @@ class Options:
             opt.ortho = _as_bool(opt.cli_override["ortho"])
         return opt
 
+
 def _empty_name_error() -> UsageError:
     return UsageError("Project name is required")
 
@@ -710,6 +904,9 @@ __all__ = [
     "ASSEMBLY_TYPES",
     "SOLVER_TYPES",
     "Options",
+    "MultigridOptions",
+    "DDOptions",
+    "SweepOptions",
     "UsageError",
     "cpp_stod",
     "cpp_stoull",

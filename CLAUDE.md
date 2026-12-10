@@ -64,8 +64,6 @@ touching it):**
   tag), validates (`_validate`: order 1–4; `em_ez_fw`/`em_et_fw` are 2D only;
   `em_v_qs` requires `+f 0`), then `dispatch()` looks up `fe.api.DRIVERS`,
   populated lazily by `fe.drivers.install()`.
-- A formulation with no registered driver raises `NotPortedError`; a formulation
-  the original C++ does not support raises `FormulationUnavailableError`.
 - **Drivers** (`fe/drivers.py`) mesh, assemble, solve, then hand results to
   `fe/post/` writers (VTK, Touchstone `.sNp`). Each `run_em_*` function mirrors
   the reference C++ `main.cpp` flow: read `.poly`, mesh, assemble, solve, post.
@@ -77,6 +75,33 @@ touching it):**
   `EMASystem` (`em_a_qs`), `EMDVSystem` (`em_dv_qs`). Reference kernels
   live in `shape`, `shape3d`, `shape_hdiv`, `quadrature`,
   `quadrature_tables3d`, `element_matrix`, `dof`.
+
+**OOP refactoring (additive, backward compatible).** Recent work converted
+passive data holders and standalone functions into behavior-bearing classes;
+existing module-level functions are kept as thin wrappers so callers and
+tests are not broken:
+
+- `fe/core/multigrid.py` — `LinearSolver` owns `matrix`, `opts`, `levels`,
+  `is_spd`, `preconditioner`, `last_stats`; methods `solve()`,
+  `solve_with_stats()`, `direct()`, `with_options()`. All assembler call sites
+  now use `LinearSolver(matrix, opts=..., levels=..., is_spd=...).solve_with_stats(rhs)`
+  instead of the standalone `solve_linear_system(...)`.
+- `fe/core/assemblers/em_e_fw_dd.py` — `DomainDecomposition` owns `mesh`,
+  `order`, `n_dd`, `dofnum`, `k0`, `kk` and exposes `partition()`,
+  `classify()`, `build_subdomains()`, `schur_solve()`, `krylov_solve()`,
+  delegating to the module-level helpers.
+- `fe/core/assemblers/em_e_fw.py` — `ReducedSystemSolver` encapsulates the
+  repeated solve policy (direct for order < 2, nested p-level construction,
+  `LinearSolver` dispatch, and the `Sp`/`Sol`/`S` finish), shared by
+  `em_e_fw.py` and `em_e_fw_dd.py`.
+- `fe/core/options.py` — `Options.parse(argv)` classmethod and
+  `Options.apply_overrides()`; `parse_argv`/`_apply_legacy` are thin wrappers.
+  The flat `mg`/`dd`/sweep field clusters are stored in nested config
+  dataclasses (`MultigridOptions`, `DDOptions`, `SweepOptions`) and remain
+  reachable under their historical flat names via properties, so existing
+  readers (drivers, CLI, tests) are unchanged.
+- `fe/api.py` — `RunPlan.resolve_assembly()` and `RunPlan.validate()` methods;
+  `plan_run`/`_validate` remain as wrappers.
 
 The `eigen` subcommand selects `em_etz_fw_eig` when no formulation flag is given.
 For a 3D model it delegates to the waveport eigenmode path; for a 2D model it
