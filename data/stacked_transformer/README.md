@@ -1,4 +1,4 @@
-# pCELL — Stacked Transformer (RapidPassives exact model)
+# Stacked Transformer (RapidPassives exact model)
 
 KLayout PCell that synthesises a **stacked transformer** using the **exact**
 RapidPassives generator model:
