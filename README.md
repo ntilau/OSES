@@ -260,6 +260,7 @@ programmatic and test use but is absent from `ASSEMBLY_TYPES`, so
 | `+mg_damping D`, `+mg_sweeps N` | 0.4, 2 | Jacobi factor (capped by `1/rho`) and sweeps |
 | `+mg_smoother NAME` | jacobi | `jacobi`, `chebyshev`, or `sgs` smoothing |
 | `+mg_min_dof N` | 5000 | Smaller systems stay on the direct solver |
+| `+mxd` | off | Mixed-precision direct: single-precision factor, double-precision refinement |
 | | **Eigen** | |
 | `+n_modes N` | — | Number of eigenmodes to compute |
 | `+shift F` | — | User shift for the eigenmode solver |
@@ -268,6 +269,10 @@ programmatic and test use but is absent from `ASSEMBLY_TYPES`, so
 | `+ortho` / `-ortho` | — | Accepted for compatibility; no effect |
 | | **Nonlinear / DD** | |
 | `+dd <n>` | — | Domain decomposition into N subdomains |
+| `+ddjc` / `+ddgs` | — | DD Krylov path: block-Jacobi / block-Gauss-Seidel relaxation |
+| `+gs` / `+jc` | — | DD direct Schur path: interface relaxation (gs = block-GS, jc = block-Jacobi) |
+| `+ddrobin N` | 1 | Robin transmission-condition order (1 = first-order, 2 = second-order) |
+| `+ddrobinbeta S` | 1.0 | Scale of the second-order Robin coefficient |
 | `+nl <harm> <mtrl> <kerr> <relax>` | — | Kerr nonlinear harmonic balance |
 
 `+poly_cmd` supplies only the variable middle of the mesher switch string: the
@@ -293,15 +298,17 @@ fe/
 ├── drivers.py        # per-formulation drivers and Touchstone I/O
 ├── paths.py          # model/mesh discovery (FE_DATA, caches)
 ├── core/
-│   ├── assemblers/   # em_e_fw, em_av_fw, em_ez_fw, em_et_fw, em_etz_fw_eig,
-│   │                 #   em_v_qs, em_dv_qs (mixed H(div)),
-│   │                 #   em_e_fw_eig, em_e_fw_dd, em_e_fw_nl
+│   ├── assemblers/   # em_e_fw (EMESystem, ReducedSystemSolver),
+│   │                 #   em_e_fw_dd (DomainDecomposition), em_av_fw,
+│   │                 #   em_ez_fw, em_et_fw, em_etz_fw_eig, em_v_qs,
+│   │                 #   em_dv_qs (mixed H(div)), em_e_fw_eig, em_e_fw_nl
 │   ├── shape.py, shape3d.py, shape_hdiv.py, quadrature.py,
 │   │                 # quadrature_tables3d.py, element_matrix.py, dof.py
 │   │                 # reference kernels
-│   ├── multigrid.py  # p-multigrid V-cycle, GMRES/CG, SuperLU fallback
+│   ├── multigrid.py  # LinearSolver, SolverOptions, PMultigridPreconditioner
 │   ├── mor.py, svd.py  # model-order reduction and SVD utilities
-│   ├── options.py    # legacy and documented argv parsers
+│   ├── options.py    # Options (parse/apply_overrides), nested MultigridOptions,
+│   │                 #   DDOptions, SweepOptions; flat names survive as properties
 ├── mesh/             # .poly / CST (.tet) / HFSS I/O, Triangle/TetGen backends,
 │                     #   topology, caches
 ├── post/             # mesh, field and radiation VTK writers
@@ -314,6 +321,36 @@ setup.py              # pip-installable package
 configure             # virtual environment setup
 data/                 # shared .poly models (mesh caches are generated locally)
 ```
+
+### OOP design
+
+Recent work converted passive data holders and standalone functions into
+behavior-bearing classes, kept additive and backward compatible: the module-level
+functions and flat ``Options`` field names remain as thin wrappers so existing
+callers and tests are unchanged.
+
+- **`fe.core.options.Options`** — `Options.parse(argv)` classmethod and
+  `Options.apply_overrides()` own CLI parsing and override application (module-
+  level `parse_argv`/`_apply_legacy` are thin wrappers). The flat `mg`/`dd`/sweep
+  field clusters are stored in nested config dataclasses
+  (`MultigridOptions`, `DDOptions`, `SweepOptions`) and remain reachable under
+  their historical flat names via properties; `as_dict()` still emits every
+  option under its flat name.
+- **`fe.core.multigrid.LinearSolver`** — owns `matrix`, `opts`, `levels`,
+  `is_spd`, `preconditioner`, `last_stats`; exposes `solve()`,
+  `solve_with_stats()`, `direct()`, `with_options()`. Assembler call sites now
+  use `LinearSolver(matrix, opts=..., levels=..., is_spd=...).solve_with_stats(rhs)`
+  instead of the standalone `solve_linear_system(...)`.
+- **`fe.core.assemblers.em_e_fw_dd.DomainDecomposition`** — owns `mesh`,
+  `order`, `n_dd`, `dofnum`, `k0`, `kk`; exposes `partition()`, `classify()`,
+  `build_subdomains()`, `schur_solve()` (direct Schur substructuring),
+  `krylov_solve()` (Robin-TC preconditioned GMRES).
+- **`fe.core.assemblers.em_e_fw.ReducedSystemSolver`** — encapsulates the
+  repeated solve policy (direct for order < 2, nested p-level construction,
+  `LinearSolver` dispatch, and the `Sp`/`Sol`/`S` finish), shared by
+  `em_e_fw.py` and `em_e_fw_dd.py`.
+- **`fe.api.RunPlan`** — `resolve_assembly()` and `validate()` methods; the
+  module-level `plan_run`/`_validate` remain as thin wrappers.
 
 The native mesher sources are not vendored: `tools/build_triangle.py` and
 `tools/build_tetgen.py` expect them under `dep/` (gitignored).
