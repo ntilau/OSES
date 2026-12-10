@@ -245,117 +245,426 @@ class Options:
                 out[key] = value
         return out
 
+    # ── CLI parsing / override application ──────────────────────────────────
+
+    def apply_overrides(self) -> None:
+        """Port of ``option::apply_cli``. Applies ``cli_override`` mappings.
+
+        Mirrors the module-level ``_apply_legacy`` (kept as a thin wrapper
+        for backward compatibility).
+        """
+        ov = lambda key: key in self.cli_override
+        get_s = lambda key: self.cli_override[key]
+        get_b = lambda key: _as_bool(self.cli_override[key])
+        get_d = lambda key: cpp_stod(self.cli_override[key])
+        get_i = lambda key: cpp_stoull(self.cli_override[key])
+
+        if ov("solver"):
+            self.solver = normalize_solver(get_s("solver"))
+        if ov("mg"):
+            self.mg = get_b("mg")
+        if ov("mg_damping"):
+            self.mg_damping = get_d("mg_damping")
+        if ov("mg_smoother"):
+            self.mg_smoother = get_s("mg_smoother")
+        if ov("mg_sweeps"):
+            self.mg_sweeps = get_i("mg_sweeps")
+        if ov("mg_min_dof"):
+            self.mg_min_dof = get_i("mg_min_dof")
+        if ov("formula"):
+            self.assembly = normalize_assembly(get_s("formula"))
+            self.formula_explicit = True
+        if ov("assembly"):
+            self.assembly = normalize_assembly(get_s("assembly"))
+            self.formula_explicit = True
+
+        # shorthand flags: +em_e_fw, +em_ez_fw, ...
+        for name in ASSEMBLY_TYPES:
+            if ov(name):
+                self.assembly = name
+                self.formula_explicit = True
+
+        if ov("dbg"):
+            self.dbg = get_b("dbg")
+        if ov("dbl"):
+            self.dbl = get_b("dbl")
+        if ov("einc"):
+            self.einc = get_b("einc")
+        if ov("field"):
+            self.field = get_b("field")
+        if ov("rad"):
+            self.rad = get_b("rad")
+        if ov("dd"):
+            self.dd = get_b("dd")
+        if ov("matlab"):
+            self.matlab = get_b("matlab")
+            if self.matlab:
+                self.sparam = False
+        if ov("matlab_dir"):
+            directory = get_s("matlab_dir")
+            if directory.startswith("@"):
+                directory = directory[1:]
+            self.matlab_dir = directory
+        if ov("nl"):
+            self.nl = get_b("nl")
+        if ov("n_jor_gs"):
+            self.n_jor_gs = get_b("n_jor_gs")
+
+        if ov("n_dd"):
+            self.n_dd = get_i("n_dd")
+        if ov("niter"):
+            self.niter = get_i("niter")
+        if ov("h_ord"):
+            self.h_ord = get_i("h_ord")
+        if ov("p_ord"):
+            self.p_ord = get_i("p_ord")
+        if ov("n_freqs"):
+            self.n_freqs = get_i("n_freqs")
+        if ov("n_harm"):
+            self.n_harm = get_i("n_harm")
+
+        if ov("freq"):
+            self.freq = get_d("freq")
+        if ov("toll"):
+            self.toll = get_d("toll")
+        if ov("l_freq"):
+            self.l_freq = get_d("l_freq")
+        if ov("h_freq"):
+            self.h_freq = get_d("h_freq")
+        if ov("relax"):
+            self.relax = get_d("relax")
+        if ov("n_theta"):
+            self.n_theta = get_d("n_theta")
+        if ov("n_phi"):
+            self.n_phi = get_d("n_phi")
+        if ov("power"):
+            self.power = get_d("power")
+
+        if ov("poly_cmd"):
+            self.poly_cmd = get_s("poly_cmd")
+        if ov("href_cmd"):
+            self.href_cmd = get_s("href_cmd")
+
+        for index, axis in enumerate(("Ex", "Ey", "Ez")):
+            if ov(axis):
+                self.einc = True
+                self.E[index] = get_d(axis)
+        for index, axis in enumerate(("kx", "ky", "kz")):
+            if ov(axis):
+                self.einc = True
+                self.k[index] = get_d(axis)
+
+        for key, value in self.cli_override.items():
+            if key.startswith("volt:"):
+                self.Vbnd[key[5:]] = cpp_stod(value)
+            if key.startswith("cur:"):
+                self.cur_bnd[key[4:]] = cpp_stod(value)
+
+    @classmethod
+    def parse(cls, argv: Sequence[str]) -> "Options":
+        """Parse command-line options using the documented semantics.
+
+        Accepts argv *without* the program name and returns an :class:`Options`.
+        This is the classmethod form of :func:`parse_argv`.
+        """
+        opt = cls()
+        tokens = list(argv)
+        index = 0
+        freq_explicit = False
+
+        while index < len(tokens):
+            token = tokens[index]
+            if token == "":
+                raise UsageError("Empty command-line argument")
+            if token in ("--help", "-h"):
+                opt.extra["help"] = "1"
+                index += 1
+                continue
+            if token in ("--dry-run", "--json", "--all"):
+                opt.extra[token[2:]] = "1"
+                index += 1
+                continue
+
+            # ── multi-value and renamed flags ───────────────────────────────
+            if token == "+fs":
+                values = _need(tokens, index + 1, 3, "+fs")
+                opt.l_freq = cpp_stod(values[0])
+                opt.h_freq = cpp_stod(values[1])
+                opt.n_freqs = cpp_stoull(values[2])
+                opt.freq = opt.l_freq
+                opt.freq_explicit = True
+                index += 4
+                continue
+            if token == "+gmres":
+                values = _need(tokens, index + 1, 1, "+gmres")
+                opt.solver = "gmres"
+                opt.toll = cpp_stod(values[0])
+                index += 2
+                if index < len(tokens) and _is_value(tokens[index]):
+                    opt.gmres_restart = cpp_stoull(tokens[index])
+                    index += 1
+                continue
+            if token == "+nl":
+                values = _need(tokens, index + 1, 4, "+nl")
+                opt.nl = True
+                opt.n_harm = cpp_stoull(values[0])
+                opt.nl_mtrl_name = values[1]
+                opt.kerr = cpp_stod(values[2])
+                opt.relax = cpp_stod(values[3])
+                index += 5
+                continue
+            if token == "+rad":
+                values = _need(tokens, index + 1, 2, "+rad")
+                opt.rad = True
+                opt.n_theta = cpp_stod(values[0])
+                opt.n_phi = cpp_stod(values[1])
+                index += 3
+                continue
+            if token == "+dd":
+                values = _need(tokens, index + 1, 1, "+dd")
+                opt.n_dd = cpp_stoull(values[0])
+                opt.dd = True
+                index += 2
+                continue
+            if token == "+einc":
+                if index + 1 < len(tokens) and "," in tokens[index + 1]:
+                    values = [part for part in tokens[index + 1].split(",") if part != ""]
+                    if len(values) != 6:
+                        raise UsageError("+einc needs six values: Ex,Ey,Ez,kx,ky,kz")
+                    index += 2
+                else:
+                    values = _need(tokens, index + 1, 6, "+einc")
+                    index += 7
+                opt.einc = True
+                opt.E = [cpp_stod(v) for v in values[:3]]
+                opt.k = [cpp_stod(v) for v in values[3:]]
+                continue
+            if token == "+volt":
+                values = _need(tokens, index + 1, 2, "+volt")
+                opt.cli_override["volt:" + values[0]] = values[1]
+                opt.Vbnd[values[0]] = cpp_stod(values[1])
+                index += 3
+                continue
+            if token == "+source":
+                values = _need(tokens, index + 1, 1, "+source")
+                opt.source = cpp_stod(values[0])
+                index += 2
+                continue
+            if token == "+flux":
+                values = _need(tokens, index + 1, 3, "+flux")
+                components = values[1:]
+                index += 4
+                if index < len(tokens) and _looks_numeric(tokens[index]):
+                    components.append(tokens[index])
+                    index += 1
+                opt.flux_bnd[values[0]] = [cpp_stod(value) for value in components]
+                continue
+            if token == "+cur":
+                values = _need(tokens, index + 1, 2, "+cur")
+                opt.cli_override["cur:" + values[0]] = values[1]
+                opt.cur_bnd[values[0]] = cpp_stod(values[1])
+                index += 3
+                continue
+            if token == "+poly":
+                opt.poly = True
+                index += 1
+                if (
+                    opt.name
+                    and index < len(tokens)
+                    and _is_value(tokens[index])
+                    and not _looks_numeric(tokens[index])
+                ):
+                    opt.poly_cmd = tokens[index]
+                    index += 1
+                continue
+            if token in ("+pow", "+power"):
+                values = _need(tokens, index + 1, 1, token)
+                opt.power = cpp_stod(values[0])
+                index += 2
+                continue
+            if token in ("+sgl", "+single"):
+                opt.sgl = True
+                opt.dbl = False
+                index += 1
+                continue
+            if token in ("+dbl", "+double"):
+                opt.sgl = False
+                opt.dbl = True
+                index += 1
+                continue
+            if token == "+direct":
+                opt.solver = "direct"
+                index += 1
+                continue
+            if token in ("+mg", "-mg"):
+                opt.mg = token == "+mg"
+                opt.cli_override["mg"] = "1" if opt.mg else "0"
+                index += 1
+                continue
+            if token in ("+gs", "+jc"):
+                opt.dd_preconditioner = "gs" if token == "+gs" else "jacobi"
+                opt.n_jor_gs = token == "+gs"
+                index += 1
+                continue
+            if token in ("+ddjc", "+ddgs"):
+                # DD preconditioner: block-Jacobi / block-Gauss-Seidel on
+                # Robin-regularised subdomain blocks, solved with GMRES.
+                opt.dd_preconditioner = "dd_jacobi" if token == "+ddjc" else "dd_gs"
+                index += 1
+                continue
+            if token == "+ddrobin":
+                values = _need(tokens, index + 1, 1, "+ddrobin")
+                opt.dd_robin_order = cpp_stoull(values[0])
+                index += 2
+                continue
+            if token == "+ddrobinbeta":
+                values = _need(tokens, index + 1, 1, "+ddrobinbeta")
+                opt.dd_robin_beta_scale = cpp_stod(values[0])
+                index += 2
+                continue
+            if token in ("+mxd", "-mxd"):
+                opt.mxd = token == "+mxd"
+                index += 1
+                continue
+            if token in ("+tfe", "-tfe", "+sparam", "-sparam", "+ortho", "-ortho"):
+                key = token[1:]
+                opt.cli_override[key] = "1" if token[0] == "+" else "0"
+                index += 1
+                continue
+            if token in ("+verbose", "-verbose"):
+                opt.quiet = token == "-verbose"
+                index += 1
+                continue
+            if token == "+field":
+                opt.field = True
+                index += 1
+                continue
+            if token == "-field":
+                opt.field = False
+                index += 1
+                continue
+            if token == "+matlab":
+                opt.matlab = True
+                opt.sparam = False
+                index += 1
+                if index < len(tokens) and _is_value(tokens[index]):
+                    directory = tokens[index]
+                    if directory.startswith("@"):
+                        directory = directory[1:]
+                    opt.matlab_dir = directory
+                    index += 1
+                continue
+            if token == "+dbg":
+                opt.dbg = True
+                index += 1
+                continue
+            if token == "-dbg":
+                opt.dbg = False
+                index += 1
+                continue
+            if token == "++":
+                opt.extra["priority"] = "high"
+                index += 1
+                continue
+
+            # ── single-value flags that C++ handled generically ─────────────
+            if token in ("+formula", "+assembly", "+solver", "+f", "+p", "+h",
+                         "+poly_cmd", "+href", "+href_cmd", "+n_modes", "+shift",
+                         "+tol", "+eigsolver"):
+                values = _need(tokens, index + 1, 1, token)
+                value = values[0]
+                if token in ("+formula", "+assembly"):
+                    opt.assembly = normalize_assembly(value)
+                    opt.formula_explicit = True
+                elif token == "+solver":
+                    opt.solver = normalize_solver(value)
+                elif token == "+f":
+                    opt.freq = cpp_stod(value)
+                    opt.freq_explicit = True
+                elif token == "+p":
+                    opt.p_ord = cpp_stoull(value)
+                elif token == "+h":
+                    opt.h_ord = cpp_stoull(value)
+                elif token in ("+href", "+href_cmd"):
+                    opt.href_cmd = value
+                elif token == "+poly_cmd":
+                    opt.poly_cmd = value
+                elif token == "+n_modes":
+                    opt.n_modes = cpp_stoull(value)
+                elif token == "+shift":
+                    opt.shift = cpp_stod(value)
+                elif token == "+tol":
+                    opt.eig_tol = cpp_stod(value)
+                elif token == "+eigsolver":
+                    opt.eig_solver = value
+                index += 2
+                continue
+
+            # ── project name / positional arguments ─────────────────────────
+            if token[0] not in "+-":
+                if not opt.name:
+                    opt.name = token
+                elif _looks_numeric(token):
+                    opt.positional_freqs.append(float(token))
+                    if not opt.freq_explicit:
+                        opt.freq = float(token)
+                        opt.freq_explicit = True
+                        warnings.warn(
+                            f"positional frequency {token} is deprecated; use +f {token}",
+                            DeprecationWarning,
+                            stacklevel=2,
+                        )
+                    else:
+                        warnings.warn(
+                            f"ignoring extra positional value {token!r}",
+                            UserWarning,
+                            stacklevel=2,
+                        )
+                else:
+                    opt.extra_positionals.append(token)
+                index += 1
+                continue
+
+            # ── unknown flag: keep it, and a following value if present ──────
+            key = token[1:]
+            if key == "p":
+                key = "p_ord"
+            elif key == "h":
+                key = "h_ord"
+            if index + 1 < len(tokens) and _is_value(tokens[index + 1]):
+                opt.cli_override[key] = tokens[index + 1]
+                opt.extra[key] = tokens[index + 1]
+                index += 2
+            else:
+                opt.cli_override[key] = "1" if token[0] == "+" else "0"
+                opt.extra[key] = opt.cli_override[key]
+                index += 1
+
+        opt.apply_overrides()
+
+        if "sparam" in opt.cli_override:
+            opt.sparam = _as_bool(opt.cli_override["sparam"])
+        if "tfe" in opt.cli_override:
+            opt.tfe = _as_bool(opt.cli_override["tfe"])
+        if "dbl" in opt.cli_override:
+            opt.dbl = _as_bool(opt.cli_override["dbl"])
+            opt.sgl = not opt.dbl
+        if "nl" in opt.cli_override:
+            opt.nl = _as_bool(opt.cli_override["nl"])
+        if "dd" in opt.cli_override:
+            opt.dd = _as_bool(opt.cli_override["dd"])
+        if "href" in opt.cli_override:
+            opt.href_cmd = opt.cli_override["href"]
+        if "ortho" in opt.cli_override:
+            opt.ortho = _as_bool(opt.cli_override["ortho"])
+        return opt
+
 def _empty_name_error() -> UsageError:
     return UsageError("Project name is required")
 
 def _apply_legacy(opt: Options) -> None:
-    """Port of ``option::apply_cli``."""
-    ov = lambda key: key in opt.cli_override
-    get_s = lambda key: opt.cli_override[key]
-    get_b = lambda key: _as_bool(opt.cli_override[key])
-    get_d = lambda key: cpp_stod(opt.cli_override[key])
-    get_i = lambda key: cpp_stoull(opt.cli_override[key])
-
-    if ov("solver"):
-        opt.solver = normalize_solver(get_s("solver"))
-    if ov("mg"):
-        opt.mg = get_b("mg")
-    if ov("mg_damping"):
-        opt.mg_damping = get_d("mg_damping")
-    if ov("mg_smoother"):
-        opt.mg_smoother = get_s("mg_smoother")
-    if ov("mg_sweeps"):
-        opt.mg_sweeps = get_i("mg_sweeps")
-    if ov("mg_min_dof"):
-        opt.mg_min_dof = get_i("mg_min_dof")
-    if ov("formula"):
-        opt.assembly = normalize_assembly(get_s("formula"))
-        opt.formula_explicit = True
-    if ov("assembly"):
-        opt.assembly = normalize_assembly(get_s("assembly"))
-        opt.formula_explicit = True
-
-    # shorthand flags: +em_e_fw, +em_ez_fw, ...
-    for name in ASSEMBLY_TYPES:
-        if ov(name):
-            opt.assembly = name
-            opt.formula_explicit = True
-
-    if ov("dbg"):
-        opt.dbg = get_b("dbg")
-    if ov("dbl"):
-        opt.dbl = get_b("dbl")
-    if ov("einc"):
-        opt.einc = get_b("einc")
-    if ov("field"):
-        opt.field = get_b("field")
-    if ov("rad"):
-        opt.rad = get_b("rad")
-    if ov("dd"):
-        opt.dd = get_b("dd")
-    if ov("matlab"):
-        opt.matlab = get_b("matlab")
-        if opt.matlab:
-            opt.sparam = False
-    if ov("matlab_dir"):
-        directory = get_s("matlab_dir")
-        if directory.startswith("@"):
-            directory = directory[1:]
-        opt.matlab_dir = directory
-    if ov("nl"):
-        opt.nl = get_b("nl")
-    if ov("n_jor_gs"):
-        opt.n_jor_gs = get_b("n_jor_gs")
-
-    if ov("n_dd"):
-        opt.n_dd = get_i("n_dd")
-    if ov("niter"):
-        opt.niter = get_i("niter")
-    if ov("h_ord"):
-        opt.h_ord = get_i("h_ord")
-    if ov("p_ord"):
-        opt.p_ord = get_i("p_ord")
-    if ov("n_freqs"):
-        opt.n_freqs = get_i("n_freqs")
-    if ov("n_harm"):
-        opt.n_harm = get_i("n_harm")
-
-    if ov("freq"):
-        opt.freq = get_d("freq")
-    if ov("toll"):
-        opt.toll = get_d("toll")
-    if ov("l_freq"):
-        opt.l_freq = get_d("l_freq")
-    if ov("h_freq"):
-        opt.h_freq = get_d("h_freq")
-    if ov("relax"):
-        opt.relax = get_d("relax")
-    if ov("n_theta"):
-        opt.n_theta = get_d("n_theta")
-    if ov("n_phi"):
-        opt.n_phi = get_d("n_phi")
-    if ov("power"):
-        opt.power = get_d("power")
-
-    if ov("poly_cmd"):
-        opt.poly_cmd = get_s("poly_cmd")
-    if ov("href_cmd"):
-        opt.href_cmd = get_s("href_cmd")
-
-    for index, axis in enumerate(("Ex", "Ey", "Ez")):
-        if ov(axis):
-            opt.einc = True
-            opt.E[index] = get_d(axis)
-    for index, axis in enumerate(("kx", "ky", "kz")):
-        if ov(axis):
-            opt.einc = True
-            opt.k[index] = get_d(axis)
-
-    for key, value in opt.cli_override.items():
-        if key.startswith("volt:"):
-            opt.Vbnd[key[5:]] = cpp_stod(value)
-        if key.startswith("cur:"):
-            opt.cur_bnd[key[4:]] = cpp_stod(value)
+    """Port of ``option::apply_cli`` (thin wrapper; logic lives on ``Options.apply_overrides``)."""
+    opt.apply_overrides()
 
 # ── Documented parser ───────────────────────────────────────────────────────
 
@@ -389,301 +698,13 @@ def _need(tokens: List[str], index: int, count: int, flag: str) -> List[str]:
     return values
 
 def parse_argv(argv: Sequence[str]) -> Options:
-    """Parse command-line options using the documented semantics."""
-    opt = Options()
-    tokens = list(argv)
-    index = 0
-    freq_explicit = False
+    """Parse command-line options using the documented semantics.
 
-    while index < len(tokens):
-        token = tokens[index]
-        if token == "":
-            raise UsageError("Empty command-line argument")
-        if token in ("--help", "-h"):
-            opt.extra["help"] = "1"
-            index += 1
-            continue
-        if token in ("--dry-run", "--json", "--all"):
-            opt.extra[token[2:]] = "1"
-            index += 1
-            continue
-
-        # ── multi-value and renamed flags ───────────────────────────────
-        if token == "+fs":
-            values = _need(tokens, index + 1, 3, "+fs")
-            opt.l_freq = cpp_stod(values[0])
-            opt.h_freq = cpp_stod(values[1])
-            opt.n_freqs = cpp_stoull(values[2])
-            opt.freq = opt.l_freq
-            opt.freq_explicit = True
-            index += 4
-            continue
-        if token == "+gmres":
-            values = _need(tokens, index + 1, 1, "+gmres")
-            opt.solver = "gmres"
-            opt.toll = cpp_stod(values[0])
-            index += 2
-            if index < len(tokens) and _is_value(tokens[index]):
-                opt.gmres_restart = cpp_stoull(tokens[index])
-                index += 1
-            continue
-        if token == "+nl":
-            values = _need(tokens, index + 1, 4, "+nl")
-            opt.nl = True
-            opt.n_harm = cpp_stoull(values[0])
-            opt.nl_mtrl_name = values[1]
-            opt.kerr = cpp_stod(values[2])
-            opt.relax = cpp_stod(values[3])
-            index += 5
-            continue
-        if token == "+rad":
-            values = _need(tokens, index + 1, 2, "+rad")
-            opt.rad = True
-            opt.n_theta = cpp_stod(values[0])
-            opt.n_phi = cpp_stod(values[1])
-            index += 3
-            continue
-        if token == "+dd":
-            values = _need(tokens, index + 1, 1, "+dd")
-            opt.n_dd = cpp_stoull(values[0])
-            opt.dd = True
-            index += 2
-            continue
-        if token == "+einc":
-            if index + 1 < len(tokens) and "," in tokens[index + 1]:
-                values = [part for part in tokens[index + 1].split(",") if part != ""]
-                if len(values) != 6:
-                    raise UsageError("+einc needs six values: Ex,Ey,Ez,kx,ky,kz")
-                index += 2
-            else:
-                values = _need(tokens, index + 1, 6, "+einc")
-                index += 7
-            opt.einc = True
-            opt.E = [cpp_stod(v) for v in values[:3]]
-            opt.k = [cpp_stod(v) for v in values[3:]]
-            continue
-        if token == "+volt":
-            values = _need(tokens, index + 1, 2, "+volt")
-            opt.cli_override["volt:" + values[0]] = values[1]
-            opt.Vbnd[values[0]] = cpp_stod(values[1])
-            index += 3
-            continue
-        if token == "+source":
-            values = _need(tokens, index + 1, 1, "+source")
-            opt.source = cpp_stod(values[0])
-            index += 2
-            continue
-        if token == "+flux":
-            values = _need(tokens, index + 1, 3, "+flux")
-            components = values[1:]
-            index += 4
-            if index < len(tokens) and _looks_numeric(tokens[index]):
-                components.append(tokens[index])
-                index += 1
-            opt.flux_bnd[values[0]] = [cpp_stod(value) for value in components]
-            continue
-        if token == "+cur":
-            values = _need(tokens, index + 1, 2, "+cur")
-            opt.cli_override["cur:" + values[0]] = values[1]
-            opt.cur_bnd[values[0]] = cpp_stod(values[1])
-            index += 3
-            continue
-        if token == "+poly":
-            opt.poly = True
-            index += 1
-            if (
-                opt.name
-                and index < len(tokens)
-                and _is_value(tokens[index])
-                and not _looks_numeric(tokens[index])
-            ):
-                opt.poly_cmd = tokens[index]
-                index += 1
-            continue
-        if token in ("+pow", "+power"):
-            values = _need(tokens, index + 1, 1, token)
-            opt.power = cpp_stod(values[0])
-            index += 2
-            continue
-        if token in ("+sgl", "+single"):
-            opt.sgl = True
-            opt.dbl = False
-            index += 1
-            continue
-        if token in ("+dbl", "+double"):
-            opt.sgl = False
-            opt.dbl = True
-            index += 1
-            continue
-        if token == "+direct":
-            opt.solver = "direct"
-            index += 1
-            continue
-        if token in ("+mg", "-mg"):
-            opt.mg = token == "+mg"
-            opt.cli_override["mg"] = "1" if opt.mg else "0"
-            index += 1
-            continue
-        if token in ("+gs", "+jc"):
-            opt.dd_preconditioner = "gs" if token == "+gs" else "jacobi"
-            opt.n_jor_gs = token == "+gs"
-            index += 1
-            continue
-        if token in ("+ddjc", "+ddgs"):
-            # DD preconditioner: block-Jacobi / block-Gauss-Seidel on
-            # Robin-regularised subdomain blocks, solved with GMRES.
-            opt.dd_preconditioner = "dd_jacobi" if token == "+ddjc" else "dd_gs"
-            index += 1
-            continue
-        if token == "+ddrobin":
-            values = _need(tokens, index + 1, 1, "+ddrobin")
-            opt.dd_robin_order = cpp_stoull(values[0])
-            index += 2
-            continue
-        if token == "+ddrobinbeta":
-            values = _need(tokens, index + 1, 1, "+ddrobinbeta")
-            opt.dd_robin_beta_scale = cpp_stod(values[0])
-            index += 2
-            continue
-        if token in ("+mxd", "-mxd"):
-            opt.mxd = token == "+mxd"
-            index += 1
-            continue
-        if token in ("+tfe", "-tfe", "+sparam", "-sparam", "+ortho", "-ortho"):
-            key = token[1:]
-            opt.cli_override[key] = "1" if token[0] == "+" else "0"
-            index += 1
-            continue
-        if token in ("+verbose", "-verbose"):
-            opt.quiet = token == "-verbose"
-            index += 1
-            continue
-        if token == "+field":
-            opt.field = True
-            index += 1
-            continue
-        if token == "-field":
-            opt.field = False
-            index += 1
-            continue
-        if token == "+matlab":
-            opt.matlab = True
-            opt.sparam = False
-            index += 1
-            if index < len(tokens) and _is_value(tokens[index]):
-                directory = tokens[index]
-                if directory.startswith("@"):
-                    directory = directory[1:]
-                opt.matlab_dir = directory
-                index += 1
-            continue
-        if token == "+dbg":
-            opt.dbg = True
-            index += 1
-            continue
-        if token == "-dbg":
-            opt.dbg = False
-            index += 1
-            continue
-        if token == "++":
-            opt.extra["priority"] = "high"
-            index += 1
-            continue
-
-        # ── single-value flags that C++ handled generically ─────────────
-        if token in ("+formula", "+assembly", "+solver", "+f", "+p", "+h",
-                     "+poly_cmd", "+href", "+href_cmd", "+n_modes", "+shift",
-                     "+tol", "+eigsolver"):
-            values = _need(tokens, index + 1, 1, token)
-            value = values[0]
-            if token in ("+formula", "+assembly"):
-                opt.assembly = normalize_assembly(value)
-                opt.formula_explicit = True
-            elif token == "+solver":
-                opt.solver = normalize_solver(value)
-            elif token == "+f":
-                opt.freq = cpp_stod(value)
-                opt.freq_explicit = True
-            elif token == "+p":
-                opt.p_ord = cpp_stoull(value)
-            elif token == "+h":
-                opt.h_ord = cpp_stoull(value)
-            elif token in ("+href", "+href_cmd"):
-                opt.href_cmd = value
-            elif token == "+poly_cmd":
-                opt.poly_cmd = value
-            elif token == "+n_modes":
-                opt.n_modes = cpp_stoull(value)
-            elif token == "+shift":
-                opt.shift = cpp_stod(value)
-            elif token == "+tol":
-                opt.eig_tol = cpp_stod(value)
-            elif token == "+eigsolver":
-                opt.eig_solver = value
-            index += 2
-            continue
-
-        # ── project name / positional arguments ─────────────────────────
-        if token[0] not in "+-":
-            if not opt.name:
-                opt.name = token
-            elif _looks_numeric(token):
-                opt.positional_freqs.append(float(token))
-                if not opt.freq_explicit:
-                    opt.freq = float(token)
-                    opt.freq_explicit = True
-                    warnings.warn(
-                        f"positional frequency {token} is deprecated; use +f {token}",
-                        DeprecationWarning,
-                        stacklevel=2,
-                    )
-                else:
-                    warnings.warn(
-                        f"ignoring extra positional value {token!r}",
-                        UserWarning,
-                        stacklevel=2,
-                    )
-            else:
-                opt.extra_positionals.append(token)
-            index += 1
-            continue
-
-        # ── unknown flag: keep it, and a following value if present ──────
-        key = token[1:]
-        if key == "p":
-            key = "p_ord"
-        elif key == "h":
-            key = "h_ord"
-        if index + 1 < len(tokens) and _is_value(tokens[index + 1]):
-            opt.cli_override[key] = tokens[index + 1]
-            opt.extra[key] = tokens[index + 1]
-            index += 2
-        else:
-            opt.cli_override[key] = "1" if token[0] == "+" else "0"
-            opt.extra[key] = opt.cli_override[key]
-            index += 1
-
-    # Apply generic keys with the C++ mapping first (this covers every key the
-    # serialized option format knew about), then override with the explicit
-    # multi-value results parsed above.
-    _apply_legacy(opt)
-
-    if "sparam" in opt.cli_override:
-        opt.sparam = _as_bool(opt.cli_override["sparam"])
-    if "tfe" in opt.cli_override:
-        opt.tfe = _as_bool(opt.cli_override["tfe"])
-    if "dbl" in opt.cli_override:
-        opt.dbl = _as_bool(opt.cli_override["dbl"])
-        opt.sgl = not opt.dbl
-    if "nl" in opt.cli_override:
-        opt.nl = _as_bool(opt.cli_override["nl"])
-    if "dd" in opt.cli_override:
-        opt.dd = _as_bool(opt.cli_override["dd"])
-    if "href" in opt.cli_override:
-        opt.href_cmd = opt.cli_override["href"]
-    if "ortho" in opt.cli_override:
-        opt.ortho = _as_bool(opt.cli_override["ortho"])
-    return opt
+    Accepts argv *without* the program name and returns an :class:`Options`.
+    Delegates to :meth:`Options.parse`; kept as a module-level wrapper for
+    backward compatibility.
+    """
+    return Options.parse(argv)
 
 __all__ = [
     "ASSEMBLY_TYPES",

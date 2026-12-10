@@ -104,6 +104,27 @@ class RunPlan:
             "options": self.options.as_dict(),
         }
 
+    def resolve_assembly(self) -> str:
+        """Resolve the formulation: explicit CLI flag, else the ``#Formula`` tag."""
+        return effective_assembly(self.options, self.model)
+
+    def validate(self) -> None:
+        """Validate the plan (polynomial order, dimension, formulation/dimension rules)."""
+        if self.options.p_ord < 1 or self.options.p_ord > 4:
+            raise UsageError(f"polynomial order must be 1..4, got {self.options.p_ord}")
+        if self.model.dimension not in (2, 3):
+            raise UsageError(
+                f"could not determine the spatial dimension of {self.model.path}"
+            )
+        if self.command == "mesh":
+            return
+        if self.assembly == "em_ez_fw" and self.model.dimension != 2:
+            raise UsageError("em_ez_fw requires a 2D .poly model")
+        if self.assembly == "em_et_fw" and self.model.dimension != 2:
+            raise UsageError("em_et_fw requires a 2D .poly model")
+        if self.assembly == "em_v_qs" and self.options.freq != 0.0:
+            raise UsageError("em_v_qs requires +f 0")
+
 
 def load_model(name: str, data: Optional[str | Path] = None) -> ModelInfo:
     """Resolve and read a model's metadata.
@@ -144,20 +165,8 @@ def effective_assembly(options: Options, model: ModelInfo) -> str:
 
 
 def _validate(plan: RunPlan) -> None:
-    if plan.options.p_ord < 1 or plan.options.p_ord > 4:
-        raise UsageError(f"polynomial order must be 1..4, got {plan.options.p_ord}")
-    if plan.model.dimension not in (2, 3):
-        raise UsageError(
-            f"could not determine the spatial dimension of {plan.model.path}"
-        )
-    if plan.command == "mesh":
-        return
-    if plan.assembly == "em_ez_fw" and plan.model.dimension != 2:
-        raise UsageError("em_ez_fw requires a 2D .poly model")
-    if plan.assembly == "em_et_fw" and plan.model.dimension != 2:
-        raise UsageError("em_et_fw requires a 2D .poly model")
-    if plan.assembly == "em_v_qs" and plan.options.freq != 0.0:
-        raise UsageError("em_v_qs requires +f 0")
+    """Backward-compatible wrapper; logic lives on ``RunPlan.validate``."""
+    plan.validate()
 
 
 def plan_run(
@@ -199,7 +208,7 @@ def plan_run(
         assembly=assembly,
         command=command,
     )
-    _validate(plan)
+    plan.validate()
     return plan
 
 

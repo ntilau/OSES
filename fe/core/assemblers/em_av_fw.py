@@ -73,7 +73,7 @@ from ..element_matrix import (
     quadrature_2d,
     shape_2d,
 )
-from ..multigrid import SolverOptions, mixed_level_indices, solve_linear_system
+from ..multigrid import LinearSolver, SolverOptions, mixed_level_indices
 from .errors import NullRightHandSideError
 from .em_e_fw import _full_symmetric, _dense_to_sparse
 
@@ -1001,9 +1001,9 @@ def _incident_solve(
         np.arange(result.dofnum, dtype=np.int64),
         scalar_offset=dofnum_s,
     )
-    result.Sol, result.solver_stats = solve_linear_system(
-        full, rhs, levels=levels, is_spd=False, opts=opts
-    )
+    result.Sol, result.solver_stats = LinearSolver(
+        full, opts=opts, levels=levels, is_spd=False
+    ).solve_with_stats(rhs)
 
     # ConstE prescribed A values after solve (V = 0 is already correct).
     for fid, Ex, Ey, Ez in result.constE_e_values:
@@ -1218,9 +1218,9 @@ def _reduce_and_solve(
         scalar_offset=dofnum_s,
         port_count=wpn,
     )
-    solution, result.solver_stats = solve_linear_system(
-        full, result.B, levels=levels, is_spd=False, opts=opts
-    )
+    solution, result.solver_stats = LinearSolver(
+        full, opts=opts, levels=levels, is_spd=False
+    ).solve_with_stats(result.B)
     result.reduced_solution = solution
     result.Sp = solution[:wpn, :]
     result.Sol = _extract_solution_full(result, solution)

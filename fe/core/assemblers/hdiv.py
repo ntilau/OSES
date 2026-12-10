@@ -45,7 +45,7 @@ import scipy.sparse.linalg as spla
 
 from ..dof import hdiv_dof_count, hdiv_dof_map, scalar_dof_count, scalar_dof_map
 from ..element_matrix import div_hdiv, div_hdiv_p0, mass_hdiv
-from ..multigrid import PMultigridPreconditioner, SolverOptions, solve_linear_system
+from ..multigrid import LinearSolver, PMultigridPreconditioner, SolverOptions
 from ..quadrature import quadrature_2d, quadrature_3d
 from ..shape_hdiv import _VERTICES_2D, _VERTICES_3D
 from ..shape_hdiv import shape_hdiv_2d, shape_hdiv_3d
@@ -720,14 +720,13 @@ def assemble_mixed_poisson(
                 pre_sweeps=opts.pre_sweeps,
                 post_sweeps=opts.post_sweeps,
             )
-        solution, solver_stats = solve_linear_system(
+        solution, solver_stats = LinearSolver(
             matrix,
-            rhs,
+            opts=opts,
             levels=levels,
             is_spd=False,
-            opts=opts,
             preconditioner=preconditioner,
-        )
+        ).solve_with_stats(rhs)
         u = prescribed.copy()
         u[free] = solution[: free.size]
         p = np.asarray(solution[free.size :], dtype=float)

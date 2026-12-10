@@ -53,7 +53,7 @@ import scipy.sparse.linalg
 from ...constants import C0, PI, Z0
 from ..dof import scalar_dof_count, scalar_dof_map
 from ..element_matrix import triangle_jacobian
-from ..multigrid import SolverOptions, nested_level_indices, solve_linear_system
+from ..multigrid import LinearSolver, SolverOptions, nested_level_indices
 from ..quadrature import quadrature_2d
 from ..shape import shape_2d
 
@@ -640,9 +640,9 @@ def assemble_em_ez_fw(
             mesh, order, np.asarray(n_none, dtype=np.int64),
             kind="scalar", port_count=int(n_modes_used),
         )
-        solution, result.solver_stats = solve_linear_system(
-            system, rhs, levels=levels, is_spd=False, opts=solver,
-        )
+        solution, result.solver_stats = LinearSolver(
+            system, opts=solver, levels=levels, is_spd=False
+        ).solve_with_stats(rhs)
         result.X = solution
         sp_mat = solution[:n_modes_used, :]
         result.S = (sp_mat - np.eye(n_modes_used)) * np.sqrt(float(power))

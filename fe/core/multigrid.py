@@ -43,6 +43,7 @@ from .dof import scalar_dof_count, vector_dof_count
 
 __all__ = [
     "IterationResult",
+    "LinearSolver",
     "PMultigridPreconditioner",
     "SolverOptions",
     "default_level_orders",
@@ -863,3 +864,76 @@ def solve_linear_system(
         "sizes": level_sizes or [size],
     }
     return iteration.solution, stats
+
+
+class LinearSolver:
+    """Solve ``matrix @ x = rhs`` under a single, reusable policy.
+
+    Bundles :class:`SolverOptions`, the assembled matrix, and an optional
+    preconditioner / level set so callers do not thread ``opts`` through every
+    helper.  Delegates to :func:`solve_linear_system` (direct SuperLU, GMRES, or
+    CG, optionally p-multigrid preconditioned).
+
+    Example::
+
+        solver = LinearSolver(A, opts=SolverOptions.from_options(options),
+                              levels=levels, is_spd=False)
+        x = solver.solve(b)
+        solver.last_stats  # dict from the last solve
+    """
+
+    def __init__(
+        self,
+        matrix,
+        *,
+        opts: Optional[SolverOptions] = None,
+        levels: Optional[Sequence[np.ndarray]] = None,
+        is_spd: bool = False,
+        preconditioner: Optional[spla.LinearOperator] = None,
+    ) -> None:
+        self.matrix = sp.csr_matrix(matrix)
+        self.opts = opts if opts is not None else SolverOptions()
+        self.levels = levels
+        self.is_spd = bool(is_spd)
+        self.preconditioner = preconditioner
+        self.last_stats: Optional[Dict[str, object]] = None
+
+    def solve(self, rhs: np.ndarray) -> np.ndarray:
+        """Solve ``matrix @ x = rhs`` and return the solution vector."""
+        solution, _stats = self.solve_with_stats(rhs)
+        return solution
+
+    def solve_with_stats(
+        self, rhs: np.ndarray
+    ) -> Tuple[np.ndarray, Dict[str, object]]:
+        """Solve ``matrix @ x = rhs`` and return ``(solution, stats)``."""
+        solution, stats = solve_linear_system(
+            self.matrix,
+            rhs,
+            levels=self.levels,
+            is_spd=self.is_spd,
+            opts=self.opts,
+            preconditioner=self.preconditioner,
+        )
+        self.last_stats = stats
+        return solution, stats
+
+    def direct(self) -> "LinearSolver":
+        """A copy of this solver that takes the direct SuperLU path."""
+        return LinearSolver(
+            self.matrix,
+            opts=self.opts.direct(),
+            levels=self.levels,
+            is_spd=self.is_spd,
+            preconditioner=self.preconditioner,
+        )
+
+    def with_options(self, opts: SolverOptions) -> "LinearSolver":
+        """A copy of this solver with different :class:`SolverOptions`."""
+        return LinearSolver(
+            self.matrix,
+            opts=opts,
+            levels=self.levels,
+            is_spd=self.is_spd,
+            preconditioner=self.preconditioner,
+        )

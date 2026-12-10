@@ -31,7 +31,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg
 
 from ..element_matrix import tetrahedron_jacobian
-from ..multigrid import SolverOptions, nested_level_indices, solve_linear_system
+from ..multigrid import LinearSolver, SolverOptions, nested_level_indices
 from ...mesh.poly_header import Solid
 from .errors import NullRightHandSideError
 from ..shape3d import shape_3d
@@ -397,9 +397,9 @@ def assemble_em_v_qs(
             levels = nested_level_indices(
                 mesh, 1, np.arange(dof, dtype=np.int64), kind="scalar"
             )
-            solution, stats = solve_linear_system(
-                matrix, b, levels=levels, is_spd=True, opts=solver
-            )
+            solution, stats = LinearSolver(
+                matrix, opts=solver, levels=levels, is_spd=True
+            ).solve_with_stats(b)
             phi = solution[:, 0]
         return matrix, b, dirichlet, phi, stats
 
@@ -543,9 +543,9 @@ def assemble_em_v_qs_3d(
         levels = nested_level_indices(
             mesh, 1, np.arange(dof, dtype=np.int64), kind="scalar"
         )
-        solution, solver_stats = solve_linear_system(
-            matrix, b, levels=levels, is_spd=True, opts=solver
-        )
+        solution, solver_stats = LinearSolver(
+            matrix, opts=solver, levels=levels, is_spd=True
+        ).solve_with_stats(b)
         phi = solution[:, 0]
 
     return EMVSystem(

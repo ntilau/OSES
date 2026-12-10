@@ -31,20 +31,20 @@ import scipy.sparse.linalg as spla
 
 from ..dof import face_dof_map, vector_dof_map
 from ..multigrid import (
+    LinearSolver,
     SolverOptions,
     mixed_precision_solve,
     nested_level_indices,
-    solve_linear_system,
 )
 from .em_e_fw import (
     EMESystem,
-    _extract_solution_full,
     _full_symmetric,
     assemble_em_e_fw,
+    ReducedSystemSolver,
 )
 from ..element_matrix import Material, element_matrices_3d, element_matrices_face
 
-__all__ = ["EMESystem", "assemble_em_e_fw_dd"]
+__all__ = ["EMESystem", "DomainDecomposition", "assemble_em_e_fw_dd"]
 
 #: DD iteration is considered converged below this relative change.
 _DD_TOL = 1e-8
@@ -70,6 +70,127 @@ class _Subdomain:
 
     A_ii_dp: Optional[sp.csc_matrix] = None
     """Double-precision interior block, kept only for ``+mxd`` refinement."""
+
+
+class DomainDecomposition:
+    """Non-overlapping domain decomposition for the 3D curl-curl problem.
+
+    Owns the mesh, polynomial order, subdomain count and the partitioned DOF
+    layout, exposing the DD lifecycle as methods:
+
+    * :meth:`partition` -- assign tets to subdomains by geometric slabs.
+    * :meth:`classify` -- split global vector DOFs into interior/interface.
+    * :meth:`build_subdomains` -- build per-subdomain :class:`_Subdomain` objects.
+    * :meth:`schur_solve` -- direct Schur-complement substructuring solve.
+    * :meth:`krylov_solve` -- Robin-TC preconditioned GMRES solve.
+
+    The numerical work is delegated to the module-level helpers, which are
+    kept unchanged so existing callers and tests keep working.
+    """
+
+    def __init__(
+        self,
+        mesh,
+        order: int,
+        n_dd: int,
+        dofnum: int,
+        k0: float = 0.0,
+        kk: float = 0.0,
+    ) -> None:
+        self.mesh = mesh
+        self.order = int(order)
+        self.n_dd = int(n_dd)
+        self.dofnum = int(dofnum)
+        self.k0 = float(k0)
+        self.kk = float(kk)
+        self.tet_sub: Optional[np.ndarray] = None
+        self.is_interface: Optional[np.ndarray] = None
+        self.interior_per_sub: List[np.ndarray] = []
+        self.interface_per_sub: List[np.ndarray] = []
+        self.subdomains: List[_Subdomain] = []
+
+    def partition(self) -> np.ndarray:
+        """Assign each tet to one of *n_dd* subdomains by geometric slabs."""
+        self.tet_sub = _partition_tets(self.mesh, self.n_dd)
+        return self.tet_sub
+
+    def classify(
+        self,
+    ) -> Tuple[np.ndarray, List[np.ndarray], List[np.ndarray]]:
+        """Classify global vector DOFs as interior/interface per subdomain."""
+        if self.tet_sub is None:
+            self.partition()
+        (self.is_interface, self.interior_per_sub,
+         self.interface_per_sub) = _classify_dofs(
+            self.mesh, self.order, self.tet_sub, self.n_dd, self.dofnum
+        )
+        return self.is_interface, self.interior_per_sub, self.interface_per_sub
+
+    def build_subdomains(self) -> List[_Subdomain]:
+        """Build per-subdomain :class:`_Subdomain` objects.
+
+        Interior LU factorizations are created lazily by the solve methods
+        from the reduced matrix's interior blocks.
+        """
+        if self.tet_sub is None:
+            self.partition()
+        if not self.interior_per_sub:
+            self.classify()
+        self.subdomains = _build_subdomain_blocks(
+            self.mesh, self.order, self.k0, self.kk, self.dofnum,
+            self.tet_sub, self.n_dd,
+            self.interior_per_sub, self.interface_per_sub,
+        )
+        return self.subdomains
+
+    def schur_solve(
+        self,
+        result: EMESystem,
+        top_idx: np.ndarray,
+        interior_idx_per_sub: List[np.ndarray],
+        preconditioner: str,
+        mxd: bool = False,
+    ) -> np.ndarray:
+        """Solve the reduced system via Schur-complement substructuring.
+
+        Eliminates each subdomain's free interior DOFs through its local
+        Schur complement, solves the coupled port+interface system directly
+        (or iteratively with Jacobi/Gauss-Seidel and direct fallback), and
+        back-substitutes the interiors.  Returns the full reduced solution.
+        """
+        self.build_subdomains()
+        return _dd_schur_solve(
+            result, self.subdomains, top_idx, interior_idx_per_sub,
+            preconditioner, mxd=mxd,
+        )
+
+    def krylov_solve(
+        self,
+        result: EMESystem,
+        interior_idx_per_sub: List[np.ndarray],
+        interface_dofs_all: np.ndarray,
+        global_to_reduced: np.ndarray,
+        tet_sub: np.ndarray,
+        preconditioner: str,
+        solver: Optional[SolverOptions],
+        power: float,
+        mxd: bool = False,
+        robin_order: int = 1,
+        robin_beta_scale: float = 1.0,
+    ) -> EMESystem:
+        """Solve the reduced system with DD-preconditioned GMRES.
+
+        GMRES on the exact reduced operator, preconditioned by block-Jacobi
+        or block-Gauss-Seidel sweeps over Robin-regularised subdomain blocks,
+        with direct fallback on failure.
+        """
+        self.build_subdomains()
+        return _solve_dd_krylov(
+            result, self.subdomains, interior_idx_per_sub, interface_dofs_all,
+            global_to_reduced, tet_sub, self.n_dd, preconditioner, solver,
+            power, mxd=mxd, robin_order=robin_order,
+            robin_beta_scale=robin_beta_scale,
+        )
 
 
 def _partition_tets(mesh, n_dd: int) -> np.ndarray:
@@ -349,7 +470,9 @@ def _solve_incident(
         np.arange(result.dofnum, dtype=np.int64),
         kind="vector",
     )
-    return solve_linear_system(full, result.B, levels=levels, is_spd=False, opts=opts)
+    return LinearSolver(full, opts=opts, levels=levels, is_spd=False).solve_with_stats(
+        result.B
+    )
 
 
 def _solve_reduced(
@@ -361,32 +484,16 @@ def _solve_reduced(
     p-levels keep every modal amplitude and the H(curl) unknowns below each
     coarse level's vector DOF count.
     """
-    wpn = int(result.wave_ports_num)
-    full = _full_symmetric(result.A)
-
-    opts = solver
-    if opts is not None and result.order < 2:
-        opts = opts.direct()
-    levels = nested_level_indices(
-        result.mesh,
-        result.order,
-        result.nonwave_ids,
-        kind="vector",
-        port_count=wpn,
-    )
-    return solve_linear_system(full, result.B, levels=levels, is_spd=False, opts=opts)
+    rsolver = ReducedSystemSolver(result, solver)
+    levels = rsolver.reduced_levels(result.nonwave_ids, int(result.wave_ports_num))
+    return rsolver.solve(_full_symmetric(result.A), result.B, levels)
 
 
 def _finish_reduced(
     result: EMESystem, solution: np.ndarray, power: float
 ) -> EMESystem:
-    """Store the reduced solve and derive ``Sp``/``Sol``/``S``."""
-    wpn = int(result.wave_ports_num)
-    result.reduced_solution = solution
-    result.Sp = solution[:wpn, :]
-    result.Sol = _extract_solution_full(result, solution)
-    result.S = (result.Sp - np.eye(wpn)) * np.sqrt(power)
-    return result
+    """Store the reduced solution and derive ``Sp``/``Sol``/``S``."""
+    return ReducedSystemSolver(result).finish_reduced(solution)
 
 
 # ── Schur-complement domain decomposition ───────────────────────────────────
@@ -776,9 +883,9 @@ def _solve_dd_krylov(
         method="gmres", tol=tol, preconditioner=preconditioner,
         maxiter=max_cycles, restart=restart, min_dof=0, direct_fallback=True,
     )
-    solution, stats = solve_linear_system(
-        A_op, B, levels=[], is_spd=False, opts=opts, preconditioner=M,
-    )
+    solution, stats = LinearSolver(
+        A_op, opts=opts, levels=[], is_spd=False, preconditioner=M
+    ).solve_with_stats(B)
 
     free_ifc = int(np.count_nonzero(global_to_reduced[interface_dofs_all] >= 0))
     result.solver_stats = {
@@ -887,21 +994,13 @@ def assemble_em_e_fw_dd(
 
     _ensure_topology(mesh)
 
-    # Partition tets into subdomains.
-    tet_sub = _partition_tets(mesh, n_dd)
-
-    # Classify global vector DOFs as interior/interface per subdomain.
-    is_interface, interior_per_sub, interface_per_sub = _classify_dofs(
-        mesh, order, tet_sub, n_dd, dofnum
-    )
+    # Partition tets into subdomains and classify the DOFs via the DD object.
+    dd = DomainDecomposition(mesh, order, n_dd, dofnum,
+                             k0=result.k0, kk=result.kk)
+    tet_sub = dd.partition()
+    is_interface, interior_per_sub, interface_per_sub = dd.classify()
     interface_dofs_all = np.flatnonzero(is_interface)
-
-    # Build subdomain objects (LU factorisations are created lazily in the
-    # Schur solve from the reduced matrix's interior blocks).
-    subdomains = _build_subdomain_blocks(
-        mesh, order, result.k0, result.kk, dofnum, tet_sub, n_dd,
-        interior_per_sub, interface_per_sub,
-    )
+    subdomains = dd.build_subdomains()
 
     # Map global nonwave DOF -> reduced row index.
     nonwave_global = result.nonwave_ids
@@ -929,16 +1028,16 @@ def assemble_em_e_fw_dd(
     # Preconditioned-Krylov path (block-Jacobi / block-Gauss-Seidel on
     # Robin-regularised subdomain blocks, solved with GMRES).
     if preconditioner in ("dd_jacobi", "dd_gs"):
-        return _solve_dd_krylov(
-            result, subdomains, interior_idx_per_sub, interface_dofs_all,
-            global_to_reduced, tet_sub, n_dd, preconditioner, solver, power,
-            mxd=mxd, robin_order=robin_order, robin_beta_scale=robin_beta_scale,
+        return dd.krylov_solve(
+            result, interior_idx_per_sub, interface_dofs_all,
+            global_to_reduced, tet_sub, preconditioner, solver, power,
+            mxd=mxd, robin_order=robin_order,
+            robin_beta_scale=robin_beta_scale,
         )
 
     # Default: direct Schur-complement substructuring (exact).
-    solution = _dd_schur_solve(
-        result, subdomains, top_idx, interior_idx_per_sub, preconditioner,
-        mxd=mxd,
+    solution = dd.schur_solve(
+        result, top_idx, interior_idx_per_sub, preconditioner, mxd=mxd,
     )
 
     result.solver_stats = {

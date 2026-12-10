@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field, replace
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import scipy.linalg
@@ -71,7 +71,7 @@ from ..element_matrix import (
     einc_face_vector,
     element_matrices_face,
 )
-from ..multigrid import SolverOptions, nested_level_indices, solve_linear_system
+from ..multigrid import LinearSolver, SolverOptions, nested_level_indices
 from .port_pencil import (
     _DBL_MIN,
     _GAMMA_TOL,
@@ -83,7 +83,7 @@ from .port_pencil import (
     solve_reduced_pencil,
 )
 
-__all__ = ["FDPort", "EMESystem", "assemble_em_e_fw", "compute_waveguide_modes"]
+__all__ = ["FDPort", "EMESystem", "ReducedSystemSolver", "assemble_em_e_fw", "compute_waveguide_modes"]
 
 
 @dataclass
@@ -872,16 +872,9 @@ def _incident_solve(
     if log is not None:
         log.solver_begin(max(1.0, full.data.nbytes * 3.0 / (1024.0 * 1024.0)))
         t_factor = time.perf_counter()
-    opts = solver
-    if opts is not None and result.order < 2:
-        opts = opts.direct()
-    levels = nested_level_indices(
-        mesh, result.order, np.arange(result.dofnum, dtype=np.int64),
-        kind="vector",
-    )
-    result.Sol, result.solver_stats = solve_linear_system(
-        full, rhs, levels=levels, is_spd=False, opts=opts,
-    )
+    rsolver = ReducedSystemSolver(result, solver)
+    levels = rsolver.incident_levels()
+    result.Sol, result.solver_stats = rsolver.solve(full, rhs, levels)
     if log is not None:
         log.solver_factor_solve(time.perf_counter() - t_factor)
         log.solver_total(time.perf_counter() - t_solver)
@@ -1037,23 +1030,13 @@ def _reduce_and_solve(
     if log is not None:
         log.solver_begin(max(1.0, full.data.nbytes * 3.0 / (1024.0 * 1024.0)))
         t_factor = time.perf_counter()
-    opts = solver
-    if opts is not None and result.order < 2:
-        opts = opts.direct()
-    levels = nested_level_indices(
-        result.mesh, result.order, nonwave_ids,
-        kind="vector", port_count=int(wpn),
-    )
-    solution, result.solver_stats = solve_linear_system(
-        full, result.B, levels=levels, is_spd=False, opts=opts,
-    )
+    rsolver = ReducedSystemSolver(result, solver)
+    levels = rsolver.reduced_levels(nonwave_ids, int(wpn))
+    solution, result.solver_stats = rsolver.solve(full, result.B, levels)
     if log is not None:
         log.solver_factor_solve(time.perf_counter() - t_factor)
         log.solver_total(time.perf_counter() - t_solver)
-    result.reduced_solution = solution
-    result.Sp = solution[:wpn, :]
-    result.Sol = _extract_solution_full(result, solution)
-    result.S = (result.Sp - np.eye(wpn)) * np.sqrt(power)
+    rsolver.finish_reduced(solution)
     return result
 
 
@@ -1082,3 +1065,62 @@ def _extract_solution_full(system: EMESystem, reduced: np.ndarray) -> np.ndarray
             )
         mode_offset += port.n_modes
     return solution
+
+
+class ReducedSystemSolver:
+    """Shared solve policy for the (TFE-)reduced curl-curl system.
+
+    Encapsulates the solver-options policy (a direct solve for order < 2),
+    the nested p-level construction, and the :class:`LinearSolver` dispatch
+    shared by :func:`assemble_em_e_fw` and :func:`assemble_em_e_fw_dd`.
+    """
+
+    def __init__(
+        self, result: EMESystem, solver: Optional[SolverOptions] = None
+    ) -> None:
+        self.result = result
+        self.solver = solver
+
+    def options(self) -> SolverOptions:
+        """The solver options for this system (direct for order < 2)."""
+        opts = self.solver
+        if opts is not None and self.result.order < 2:
+            opts = opts.direct()
+        return opts
+
+    def incident_levels(self):
+        """p-levels spanning every global vector DOF (incident-wave system)."""
+        return nested_level_indices(
+            self.result.mesh,
+            self.result.order,
+            np.arange(self.result.dofnum, dtype=np.int64),
+            kind="vector",
+        )
+
+    def reduced_levels(self, nonwave_ids: np.ndarray, wpn: int):
+        """p-levels for the TFE-reduced system (ports + nonwave DOFs)."""
+        return nested_level_indices(
+            self.result.mesh,
+            self.result.order,
+            nonwave_ids,
+            kind="vector",
+            port_count=wpn,
+        )
+
+    def solve(
+        self, matrix: sp.csr_matrix, rhs: np.ndarray, levels
+    ) -> Tuple[np.ndarray, Dict[str, object]]:
+        """Solve ``matrix x = rhs`` with the shared solver policy."""
+        return LinearSolver(
+            matrix, opts=self.options(), levels=levels, is_spd=False
+        ).solve_with_stats(rhs)
+
+    def finish_reduced(self, solution: np.ndarray) -> EMESystem:
+        """Store the reduced solution and derive ``Sp``/``Sol``/``S``."""
+        result = self.result
+        wpn = int(result.wave_ports_num)
+        result.reduced_solution = solution
+        result.Sp = solution[:wpn, :]
+        result.Sol = _extract_solution_full(result, solution)
+        result.S = (result.Sp - np.eye(wpn)) * np.sqrt(result.power)
+        return result
