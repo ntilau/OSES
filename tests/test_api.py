@@ -1,5 +1,9 @@
 """Run-plan resolution and formulation selection."""
 
+from __future__ import annotations
+
+from pathlib import Path
+
 import pytest
 
 from fe.api import (
@@ -148,6 +152,29 @@ def test_mesh_rejects_h_refinement():
     assert plan.options.h_ord == 1  # --dry-run still resolves the plan
     with pytest.raises(UsageError, match="h1 cache"):
         mesh("CapSense", argv=["+h", "1"])
+
+
+@pytest.mark.tetgen
+def test_api_mesh_writes_3d_cache(tmp_path: Path) -> None:
+    """``fe mesh`` writes a loadable ``.npz`` cache for a 3-D TetGen model."""
+    result = mesh("WR90", out_dir=tmp_path)
+    assert result["dimension"] == 3
+    cache = result["cache"]
+    assert cache is not None
+    assert Path(cache).is_file()
+    assert Path(cache).name == "WR90.npz"
+
+    # Re-reading the cache yields the same mesh as a fresh TetGen run.
+    from fe.mesh.mesh3d import mesh3d_from_poly, read_mesh3d_cache
+
+    fresh = mesh3d_from_poly("data/WR90.poly")
+    loaded = read_mesh3d_cache(cache)
+    assert loaded.n_nodes == fresh.n_nodes
+    assert loaded.n_tetras == fresh.n_tetras
+    assert loaded.n_faces == fresh.n_faces
+    assert loaded.n_edges == fresh.n_edges
+    assert loaded.name == fresh.name
+
 
 
 def test_plan_as_dict_is_json_ready():

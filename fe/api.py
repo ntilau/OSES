@@ -344,13 +344,22 @@ def mesh(
                 "n_tetras": mesh.n_tetras,
                 "cache": None,
             }
-        from .mesh.mesh3d import mesh3d_from_poly
+        from .mesh.mesh3d import (
+            mesh3d_cache_path,
+            mesh3d_from_poly,
+            write_mesh3d_cache,
+        )
         from .mesh.tetgen_backend import SWITCH_DEFAULT_3D, TetGenUnavailable
 
         try:
             mesh = mesh3d_from_poly(plan.model.path, switches=switches)
         except TetGenUnavailable as exc:
             raise UsageError(str(exc)) from exc
+
+        target = None
+        if write:
+            cache_path = mesh3d_cache_path(plan.model.path, out_dir)
+            target = write_mesh3d_cache(cache_path, mesh)
         return {
             "model": plan.model.name,
             "poly": str(plan.model.path),
@@ -360,7 +369,7 @@ def mesh(
             "n_faces": mesh.n_faces,
             "n_edges": mesh.n_edges,
             "n_tetras": mesh.n_tetras,
-            "cache": None,
+            "cache": str(target) if target is not None else None,
         }
 
     from .mesh.topology import mesh_arrays_from_poly

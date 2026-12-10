@@ -174,7 +174,7 @@ success, `1` usage error, `2` formulation not ported, `3` I/O error.
 |------------|---------|
 | `run <model> +f FREQ` | Solve one frequency |
 | `sweep <model> +fs LF HF N` | Solve a discrete frequency sweep |
-| `mesh <model>` | Import and mesh only; write a 2D mesh cache (3D is never cached) |
+| `mesh <model>` | Import and mesh only; write a mesh cache (`.npz` next to the `.poly`, or into `--out`) |
 | `sparam <model> +f FREQ` | Extract S-parameters |
 | `eigen <model> [+n_modes N]` | Cross-section eigenmode analysis (`em_etz_fw_eig`) |
 | `info <model> [--json]` | Print model metadata (dimension, formula, solids, boundaries) |
@@ -1016,8 +1016,9 @@ tag because its source and flux are CLI data.
 
 A 2D model's mesh is loaded from `<name>.npz`; if absent it is meshed from the
 `.poly` and written back as `.npz`. `fe mesh --out DIR` writes the cache
-elsewhere. 3D models are meshed
-with TetGen on every run and are never cached, matching the ElectroSoft C++ software.
+elsewhere. 3-D `.poly` models are meshed with TetGen on every solve run (the
+drivers never cache), but ``fe mesh`` writes a ``.npz`` cache for them too, next
+to the ``.poly`` or into ``--out``.
 
 Native library discovery can be overridden with `FE_TRIANGLE` (Triangle) and
 `FE_TETGEN_LIB` (TetGen shim).

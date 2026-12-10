@@ -33,7 +33,7 @@ sandbox has no `python` on PATH, so outside the venv use `python3` or
 | Legacy CLI spelling | `python -m fe WR90 1e10 +poly +p 2` |
 | Dry-run (plan only, no solve) | `python -m fe run WR90 +f 1e10 --dry-run` |
 | List / inspect models | `python -m fe models` / `python -m fe info WR90 [--json]` |
-| Mesh only (writes 2D `.npz` cache) | `python -m fe mesh BilatFilter --out build/meshes` |
+| Mesh only (writes `.npz` cache) | `python -m fe mesh BilatFilter --out build/meshes` |
 | Frequency sweep | `python -m fe sweep BilatFilter +fs 140e9 160e9 3 +poly +p 1` |
 | S-parameters | `python -m fe sparam BilatFilter +f 150e9 +poly +p 1` |
 | Eigenmodes | `python -m fe eigen WR90_TL +f 1e10 +poly` |
@@ -192,7 +192,9 @@ discovery.
 
 **Mesh pipeline:** models live in `data/`; `#Formula` selects the formulation.
 Triangle meshes 2D and writes an `.npz` cache next to the `.poly`; TetGen
-meshes 3D on every run and never caches (matching the ElectroSoft C++ software).
+meshes 3D on every solve run and is never cached by the drivers (matching the
+ElectroSoft C++ software), but ``fe mesh`` writes a 3-D ``.npz`` cache for
+TetGen-meshed models just as it does for 2D Triangle models.
 Native mesher sources are git submodules under `dep/triangle` and
 `dep/tetgen`. Running `./configure` / `make setup` auto-initializes them
 and builds the shared libraries (`build/libtriangle.dylib`,
