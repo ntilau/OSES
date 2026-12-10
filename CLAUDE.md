@@ -114,8 +114,7 @@ solves the cross-section eigenproblem.
 
 Registered drivers: `em_av_fw`, `em_ez_fw`, `em_e_fw`, `em_e_fw_eig`,
 `em_etz_fw_eig`, `em_et_fw`, `em_v_qs`, `em_dv_qs`, `em_a_qs`.
-Note `em_e_fw_eig` is registered but absent from `ASSEMBLY_TYPES`, so it is
-reachable programmatically (and by tests), not through `+formula`.
+All of these are in `ASSEMBLY_TYPES` and reachable through `+formula`.
 
 **2D formulations.** `em_ez_fw` is scalar transverse-M Helmholtz; `em_et_fw` is the
 transverse-E H(curl) solver using in-plane vector edge elements and TFE ports;
