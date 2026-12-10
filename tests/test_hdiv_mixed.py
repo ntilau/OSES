@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from fe.core.assemblers.hdiv import (
+from fe.core.assemblers.em_dv_qs import (
     assemble_mixed_poisson,
     hdiv_boundary_dofs,
     uniform_flux_dofs,

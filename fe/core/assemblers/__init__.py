@@ -27,7 +27,7 @@ from .em_etz_fw_eig import EMETZEigSystem, assemble_em_etz_fw_eig
 from .em_et_fw import EMTESystem, WavePort, assemble_em_et_fw
 from .em_ez_fw import EMTMSystem, WavePort, assemble_em_ez_fw
 from .errors import NullRightHandSideError
-from .hdiv import (
+from .em_dv_qs import (
     EMDVSystem,
     assemble_mixed_poisson,
     hdiv_boundary_dofs,

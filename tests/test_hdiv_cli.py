@@ -9,7 +9,7 @@ import pytest
 
 from fe import api
 from fe.cli import main as cli_main
-from fe.core.assemblers.hdiv import (
+from fe.core.assemblers.em_dv_qs import (
     assemble_mixed_poisson,
     uniform_flux_dofs,
 )

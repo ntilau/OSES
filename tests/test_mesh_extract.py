@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from fe.core.assemblers.hdiv import assemble_mixed_poisson
+from fe.core.assemblers.em_dv_qs import assemble_mixed_poisson
 from fe.mesh.constants import MAX_LABEL
 from fe.mesh.extract import mesh2d_from_mesh3d
 from fe.mesh.mesh3d import Mesh3D
