@@ -603,6 +603,12 @@ def assemble_em_e_fw(
     n_dd: int = 1,
     preconditioner: str = "dd_gs",
     mxd: bool = False,
+    #: Robin transmission-condition order (``+ddrobin``): 1 = first-order
+    #: ``alpha = -j*k0`` (Floch 2013 Eq. 7), 2 = second-order with the surface
+    #: curl-curl term ``beta <curl_t pi_t, curl_t pi_t>``.
+    robin_order: int = 1,
+    #: Scale of the second-order Robin coefficient (``+ddrobinbeta``).
+    robin_beta_scale: float = 1.0,
     #: Kerr nonlinearity: harmonic count, nonlinear material name, Kerr coeff,
     #: relaxation factor (``kerr != 0`` and a matching material activates NL).
     n_harm: int = 1,
@@ -639,6 +645,11 @@ def assemble_em_e_fw(
     no ``+dd`` is active, the monolithic reduced system -- are built in single
     precision with SuperLU and double precision is recovered by iterative
     refinement.  Otherwise the plain ``em_e_fw`` solve runs.
+
+        +ddrobin N        Robin TC order: 1 = first-order ``alpha = -j*k0``
+                          (Floch 2013 Eq. 7, default), 2 = second-order
+                          Rawat & Lee 2010 with surface curl-curl term.
+        +ddrobinbeta S    Scale of the second-order Robin coefficient.
 
     *log*, when given a :class:`fe.core.log.SolverLog`, receives the
     per-stage assembly and solver timings that make up the reference trace.
@@ -768,7 +779,7 @@ def assemble_em_e_fw(
             mesh, freq, order, power=power, solve=solve,
             e_inc=e_inc, k_inc=k_inc,
             n_dd=n_dd, preconditioner=preconditioner, solver=solver,
-            mxd=mxd,
+            mxd=mxd, robin_order=robin_order, robin_beta_scale=robin_beta_scale,
         )
 
     # Mixed precision also applies to the monolithic direct solve (no ``+dd``).

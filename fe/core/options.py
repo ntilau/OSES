@@ -169,6 +169,13 @@ class Options:
     #: (block-Gauss-Seidel); ``+gs``/``+jc`` switch to the direct Schur path,
     #: while ``+ddjc``/``+ddgs`` pick the Robin block-Jacobi / block-Gauss-Seidel.
     dd_preconditioner: str = "dd_gs"
+    #: Robin transmission-condition order (``+ddrobin``): 1 = first-order
+    #: ``alpha = -j*k0`` (Floch 2013 Eq. 7, default), 2 = second-order with
+    #: the surface curl-curl term (Rawat & Lee 2010).
+    dd_robin_order: int = 1
+    #: Scale of the second-order Robin coefficient (``+ddrobinbeta``): only
+    #: used when ``dd_robin_order >= 2``.  Default 1.0 gives ``beta = -j/k0``.
+    dd_robin_beta_scale: float = 1.0
     #: Mixed-precision direct solver (``+mxd``): factor the monolithic direct
     #: system or DD subdomain blocks in single precision with SuperLU and
     #: recover double precision by iterative refinement.  Faster for large
@@ -527,6 +534,16 @@ def parse_argv(argv: Sequence[str]) -> Options:
             # Robin-regularised subdomain blocks, solved with GMRES.
             opt.dd_preconditioner = "dd_jacobi" if token == "+ddjc" else "dd_gs"
             index += 1
+            continue
+        if token == "+ddrobin":
+            values = _need(tokens, index + 1, 1, "+ddrobin")
+            opt.dd_robin_order = cpp_stoull(values[0])
+            index += 2
+            continue
+        if token == "+ddrobinbeta":
+            values = _need(tokens, index + 1, 1, "+ddrobinbeta")
+            opt.dd_robin_beta_scale = cpp_stod(values[0])
+            index += 2
             continue
         if token in ("+mxd", "-mxd"):
             opt.mxd = token == "+mxd"

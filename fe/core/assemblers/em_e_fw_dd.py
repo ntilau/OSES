@@ -580,20 +580,29 @@ def _assemble_robin_term(
     k0: float,
     dofnum: int,
     tet_sub: np.ndarray,
+    robin_order: int = 1,
+    robin_beta_scale: float = 1.0,
 ) -> sp.csr_matrix:
     """Build one subdomain's Robin interface term ``-T_ii`` (full symmetric).
 
-    The transmission term is ``T_ii = alpha <pi_t(v), pi_t(w)>_Gamma`` with
-    ``alpha = -j*k0``, so the self term inside the subdomain operator
-    ``A_i`` is ``-T_ii = +j*k0 <pi_t, pi_t>``.  This is the surface term that
-    regularises the subdomain block and gives the DD preconditioner its fast
-    convergence.  The volume curl-curl/mass and ABC terms are already present
-    in the exact diagonal block; only this interface term is added on top of
-    it.
+    First order (Floch 2013 Eq. 7, ``alpha = -j*k0``):
+        -T_ii = +j*k0 <pi_t, pi_t>_Gamma        (face mass matrix Tt)
+
+    Second order (Rawat & Lee 2010, Floch 2013 ref [6]): adds the surface
+    curl-curl (stiffness) term
+        -T_ii = +j*k0 <pi_t, pi_t> + beta <curl_t pi_t, curl_t pi_t>_Gamma
+    with ``beta = -j * robin_beta_scale / k0`` (default scale 1.0).  Order 1
+    reproduces the current behaviour exactly; order 2 gives the second-order
+    Robin-Robin transmission condition.
+
+    The volume curl-curl/mass and ABC terms are already present in the exact
+    diagonal block; only this interface term is added on top of it.
     """
     _ensure_topology(mesh)
     tet_set = {int(t) for t in tet_ids}
     alpha = -1j * k0
+    # Second-order Robin coefficient: beta = -j * scale / k0  (= 1/(j*k0) at scale 1).
+    robin_beta = (-1j * robin_beta_scale / k0) if k0 != 0 else 0.0 + 0.0j
     parts = []
 
     for fid in range(mesh.n_faces):
@@ -606,7 +615,10 @@ def _assemble_robin_term(
             continue
         lmat = element_matrices_face(order, mesh.fac_geo(fid), mesh.int_node(fid))
         cdof = face_dof_map(mesh, order, fid)
-        parts.append(_upper_triplets(cdof.v, lmat.Tt * (-alpha)))
+        face_mat = lmat.Tt * (-alpha)
+        if robin_order >= 2:
+            face_mat = face_mat + lmat.St * robin_beta
+        parts.append(_upper_triplets(cdof.v, face_mat))
 
     matrix = _dense_to_sparse(parts, dofnum)
     return _full_symmetric(matrix)
@@ -626,6 +638,8 @@ def _solve_dd_krylov(
     solver: Optional[SolverOptions],
     power: float,
     mxd: bool = False,
+    robin_order: int = 1,
+    robin_beta_scale: float = 1.0,
 ) -> EMESystem:
     """Solve the reduced system with DD-preconditioned GMRES.
 
@@ -701,6 +715,7 @@ def _solve_dd_krylov(
             robin = _assemble_robin_term(
                 result.mesh, subdomains[bi - 1].tet_ids, result.order,
                 result.k0, result.dofnum, tet_sub,
+                robin_order=robin_order, robin_beta_scale=robin_beta_scale,
             )
             block = (block + robin[np.ix_(gidx, gidx)]).tocsc()
         try:
@@ -801,6 +816,8 @@ def assemble_em_e_fw_dd(
     preconditioner: str = "dd_gs",
     solver: Optional[SolverOptions] = None,
     mxd: bool = False,
+    robin_order: int = 1,
+    robin_beta_scale: float = 1.0,
 ) -> EMESystem:
     """Assemble and solve the 3D curl-curl system via domain decomposition.
 
@@ -832,6 +849,14 @@ def assemble_em_e_fw_dd(
         precision by iterative refinement.  Faster and lower memory than the
         pure double-precision factorisation; accurate to the refinement
         tolerance.
+    robin_order:
+        Robin transmission-condition order.  ``1`` (default) is the first-order
+        Robin TC ``alpha = -j*k0`` (Floch 2013 Eq. 7).  ``2`` adds the
+        second-order surface curl-curl term ``beta <curl_t pi_t, curl_t pi_t>``
+        with ``beta = -j * robin_beta_scale / k0`` (Rawat & Lee 2010).
+    robin_beta_scale:
+        Scale of the second-order Robin coefficient (only used when
+        ``robin_order >= 2``).  Default 1.0 gives ``beta = -j/k0``.
     """
     # Build the reduced system using em_e_fw's assembly pipeline (no solve yet).
     result = assemble_em_e_fw(
@@ -907,7 +932,7 @@ def assemble_em_e_fw_dd(
         return _solve_dd_krylov(
             result, subdomains, interior_idx_per_sub, interface_dofs_all,
             global_to_reduced, tet_sub, n_dd, preconditioner, solver, power,
-            mxd=mxd,
+            mxd=mxd, robin_order=robin_order, robin_beta_scale=robin_beta_scale,
         )
 
     # Default: direct Schur-complement substructuring (exact).
