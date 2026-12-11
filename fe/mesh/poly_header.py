@@ -254,6 +254,12 @@ def read_poly_metadata(filename: str | Path) -> ModelInfo:
                         )
                     except ValueError:
                         pass
+                elif boundary.type == "LumpedPort" and len(parts) >= 5:
+                    # Port impedance in Ohms (5th field, e.g. "Primary 11,12 LumpedPort 1 100").
+                    try:
+                        boundary.impedance = float(parts[4])
+                    except ValueError:
+                        pass
                 info.boundaries.append(boundary)
             index += count + 1
             continue

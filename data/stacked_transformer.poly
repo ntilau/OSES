@@ -5177,5 +5177,5 @@
 vacuum 1 1 0 0 vacuum
 #Boundaries 3
 PEC1 1 PerfectE
-Primary 11,12 WavePort 1
-Secondary 13,14 WavePort 1
+Primary 11,12 LumpedPort 1 100
+Secondary 13,14 LumpedPort 1 100
