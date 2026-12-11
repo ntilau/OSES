@@ -5175,7 +5175,9 @@
 
 #Regions 1
 vacuum 1 1 0 0 vacuum
-#Boundaries 3
+#Boundaries 5
 PEC1 1 PerfectE
-Primary 11,12 LumpedPort 1 100
-Secondary 13,14 LumpedPort 1 100
+P+ 11 LumpedPort 1 100
+P- 12 LumpedPort 1 100
+S+ 13 LumpedPort 1 100
+S- 14 LumpedPort 1 100
