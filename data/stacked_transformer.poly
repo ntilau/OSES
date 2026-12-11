@@ -5175,9 +5175,7 @@
 
 #Regions 1
 vacuum 1 1 0 0 vacuum
-#Boundaries 5
+#Boundaries 3
 PEC1 1 PerfectE
-P+ 11 WavePort 1
-P- 12 WavePort 1
-S+ 13 WavePort 1
-S- 14 WavePort 1
+Primary 11,12 WavePort 1
+Secondary 13,14 WavePort 1

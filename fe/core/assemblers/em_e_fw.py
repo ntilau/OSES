@@ -465,7 +465,7 @@ def _port_modes(
         tmpB[:numt, numt:] = tmpG
         tmpB[numt:, :numt] = tmpG.T
 
-    if numtot < 5:
+    if numtot < 2:
         raise ValueError("Not enough dofs on wave_ports")
 
     if shift is None:

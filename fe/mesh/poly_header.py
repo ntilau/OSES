@@ -94,11 +94,17 @@ class Boundary:
     normal_vec: Optional[Tuple[float, float, float]] = None
     #: Port impedance in Ohms (used by LumpedPort excitation; default 50).
     impedance: float = 50.0
+    #: All boundary markers that belong to this boundary.  When non-empty,
+    #: :meth:`fe.mesh.mesh3d.Mesh3D.faces_for_boundary` returns faces matching
+    #: *any* of these labels; ``label`` is the first entry (or 0) and is kept
+    #: for backwards compatibility with code that reads a single integer label.
+    labels: list = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
             "name": self.name,
             "label": self.label,
+            "labels": self.labels,
             "type": self.type,
             "num_modes": self.num_modes,
             "e_value": self.e_value,
@@ -213,10 +219,16 @@ def read_poly_metadata(filename: str | Path) -> ModelInfo:
                     continue
                 boundary = Boundary(name=parts[0])
                 if len(parts) > 1:
+                    # Labels may be comma-separated to merge multiple boundary
+                    # markers into one boundary (e.g. ``Primary 11,12`` merges
+                    # markers 11 and 12 into a single ``Primary`` waveport).
+                    label_parts = parts[1].split(",")
                     try:
-                        boundary.label = int(parts[1])
+                        label_vals = [int(p) for p in label_parts]
                     except ValueError:
-                        boundary.label = 0
+                        label_vals = [0]
+                    boundary.label = label_vals[0]
+                    boundary.labels = label_vals
                 if len(parts) > 2:
                     boundary.type = _canonical_bc_type(parts[2])
                 if len(parts) > 3:

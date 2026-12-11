@@ -392,8 +392,19 @@ class Mesh3D:
         return np.flatnonzero(np.asarray(self.face_labels) == label).astype(np.int64)
 
     def faces_for_boundary(self, boundary: Boundary) -> np.ndarray:
-        """Return the face ids belonging to a ``#Boundaries`` entry."""
-        return self.faces_with_label(int(boundary.label))
+        """Return the face ids belonging to a ``#Boundaries`` entry.
+
+        When the boundary carries multiple labels (comma-separated in the
+        ``#Boundaries`` table), faces matching *any* of them are returned,
+        merged and de-duplicated.
+        """
+        labels = boundary.labels or [boundary.label]
+        face_ids: list[int] = []
+        for lbl in labels:
+            face_ids.extend(self.faces_with_label(int(lbl)).tolist())
+        if not face_ids:
+            return np.zeros(0, dtype=np.int64)
+        return np.unique(np.asarray(face_ids, dtype=np.int64))
 
     def boundary_face_material(self, face_id: int) -> Optional[Solid]:
         """Return the material of the first tet behind a boundary face."""
