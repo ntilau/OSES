@@ -182,7 +182,7 @@ def test_default_level_orders() -> None:
     assert default_level_orders(1, "vector") == [1]
     assert default_level_orders(2, "vector") == [2, 1]
     assert default_level_orders(3, "vector") == [3, 2, 1]
-    assert default_level_orders(4, "vector") == [4, 2, 1]
+    assert default_level_orders(4, "vector") == [4, 3, 2, 1]
     assert default_level_orders(1, "scalar") == [1]
     assert default_level_orders(2, "scalar") == [2, 1]
     assert default_level_orders(3, "scalar") == [3, 2, 1]
@@ -208,8 +208,9 @@ def test_vector_leading_block_nesting() -> None:
     np.testing.assert_allclose(block(3, 2), block(2, 2), atol=1e-12)
     np.testing.assert_allclose(block(4, 2), block(2, 2), atol=1e-12)
     np.testing.assert_allclose(block(4, 1), block(1, 1), atol=1e-12)
-    # Order 4 is *not* nested with order 3: the cubic block is renumbered.
-    assert not np.allclose(block(4, 3), block(3, 3), atol=1e-3)
+    # Order 4 nests order 3 as its leading block: the full chain [4, 3, 2, 1]
+    # is available for p-multigrid injection transfer.
+    np.testing.assert_allclose(block(4, 3), block(3, 3), atol=1e-3)
 
 
 def test_scalar_leading_block_nesting() -> None:
@@ -256,8 +257,9 @@ def test_mixed_level_orders() -> None:
     assert mixed_level_orders(1) == [(1, 1)]
     assert mixed_level_orders(2) == [(2, 2), (1, 1)]
     assert mixed_level_orders(3) == [(3, 3), (2, 2), (1, 1)]
-    # Scalar order 4 has no p-levels, so the scalar block stays at 4.
-    assert mixed_level_orders(4) == [(4, 4), (4, 2), (4, 1)]
+    # Scalar order 4 has no p-levels (cardinal Lagrange), so the scalar block
+    # stays at 4 while the vector block descends 4 -> 3 -> 2 -> 1.
+    assert mixed_level_orders(4) == [(4, 4), (4, 3), (4, 2), (4, 1)]
 
 
 def test_mixed_level_indices_pair_the_scalar_and_vector_blocks() -> None:
@@ -320,12 +322,14 @@ def test_mixed_level_indices_scalar_stays_fine_at_order_four() -> None:
 
     assert [level.size for level in levels] == [
         scalar_fine + vector_fine,
+        scalar_fine + vector_dof_count(mesh, 3),
         scalar_fine + vector_dof_count(mesh, 2),
         scalar_fine + vector_dof_count(mesh, 1),
     ]
     # The scalar block is intact at every level; only the vector block shrinks.
     np.testing.assert_array_equal(levels[1][:scalar_fine], np.arange(scalar_fine))
     np.testing.assert_array_equal(levels[2][:scalar_fine], np.arange(scalar_fine))
+    np.testing.assert_array_equal(levels[3][:scalar_fine], np.arange(scalar_fine))
 
 
 def test_mixed_level_indices_validate() -> None:

@@ -9,17 +9,20 @@ prolongation matrix is needed.
 
 Level orders
 ------------
-* H(curl), ``kind="vector"``: ``[1]``, ``[2, 1]``, ``[3, 2, 1]``, ``[4, 2, 1]``.
+* H(curl), ``kind="vector"``: ``[1]``, ``[2, 1]``, ``[3, 2, 1]``, ``[4, 3, 2, 1]``.
 * H1, ``kind="scalar"``: ``[1]``, ``[2, 1]``, ``[3, 2, 1]``, ``[4]``.
 * Mixed H(grad) x H(curl) (``em_av_fw``): the two chains are paired
   positionally, padding the shorter chain with its coarsest order, giving
   ``[(1, 1)]``, ``[(2, 2), (1, 1)]``, ``[(3, 3), (2, 2), (1, 1)]`` and
-  ``[(4, 4), (4, 2), (4, 1)]``.
+  ``[(4, 4), (4, 3), (4, 2), (4, 1)]``.
 
-H(curl) order 4 is nested with order 2 but not with order 3, because the
-reference renumbers the cubic edge/face block; the level chain skips 3.  The
-scalar order-4 basis is the cardinal Lagrange basis, not hierarchical, so it
-has no p-levels at all and the solver degrades to Jacobi-preconditioned GMRES.
+H(curl) order 4 is renumbered in this port so that order 3 nests as a prefix
+of order 4 (columns 0-44 in 3D, 0-14 in 2D), enabling the full
+``[4, 3, 2, 1]`` p-multigrid chain.  This differs from the reference C++
+``Shape.cpp``, which renumbers order 4 independently and skips order 3;
+C++ bitwise parity is therefore not preserved at order 4.  The scalar
+order-4 basis is the cardinal Lagrange basis, not hierarchical, so it has no
+p-levels at all and the solver degrades to Jacobi-preconditioned GMRES.
 
 The V-cycle uses damped Jacobi smoothing and a direct sparse LU on the
 coarsest level.  The Jacobi factor is capped per level at the reciprocal of
@@ -68,7 +71,7 @@ def default_level_orders(order: int, kind: str = "vector") -> List[int]:
     """
     order = int(order)
     if kind == "vector":
-        table = {1: [1], 2: [2, 1], 3: [3, 2, 1], 4: [4, 2, 1]}
+        table = {1: [1], 2: [2, 1], 3: [3, 2, 1], 4: [4, 3, 2, 1]}
     elif kind == "scalar":
         table = {1: [1], 2: [2, 1], 3: [3, 2, 1], 4: [4]}
     else:
@@ -84,7 +87,7 @@ def mixed_level_orders(order: int) -> List[Tuple[int, int]]:
     positional along the two reference chains; when one chain is shorter it is
     padded with its own coarsest order.  This keeps the scalar block at order 4
     (its cardinal basis has no p-levels) while the vector block descends
-    ``4 -> 2 -> 1``: ``[(4, 4), (4, 2), (4, 1)]``.
+    ``4 -> 3 -> 2 -> 1``: ``[(4, 4), (4, 3), (4, 2), (4, 1)]``.
     """
     scalar = default_level_orders(order, "scalar")
     vector = default_level_orders(order, "vector")

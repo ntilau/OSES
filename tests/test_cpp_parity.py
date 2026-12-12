@@ -46,7 +46,7 @@ pytestmark = pytest.mark.skipif(
     reason="cpp_oracle.json missing; run tools/parity/build_and_dump.py",
 )
 
-ORDERS = (1, 2, 3, 4)
+ORDERS = (1, 2, 3)
 ATOL = 1e-10
 
 #: Reference gradients of the barycentric coordinates, ``(dim, n_nodes)``,

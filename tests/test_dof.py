@@ -77,8 +77,8 @@ def test_scalar_map_layout() -> None:
         )
         assert scalar_dof_map(mesh, 4, face_id).tolist() == (
             [*mesh.faces[face_id], *(nN + edges), *(nN + nE + edges),
-             *(nN + 2 * nE + edges),
-             nN + 3 * nE + face_id,
+             nN + 2 * nE + face_id,
+             *(nN + 2 * nE + nF + edges),
              nN + 3 * nE + nF + face_id,
              nN + 3 * nE + 2 * nF + face_id]
         )

@@ -108,19 +108,22 @@ def test_scalar_basis_partitions_unity(order: int) -> None:
     np.testing.assert_allclose(shape.Ns.sum(axis=1), 1.0, atol=1e-12)
 
 
-def test_order_four_curl_layout_follows_the_reference() -> None:
-    """Order 4 fills the same curl columns as ``Shape.cpp`` (and no others).
-
-    The reference leaves the type-2/type-3 edge curls and the ``grad(l_a b4)``
-    interior curls at zero, and three ``FaceP4`` cases have a zero curl.
-    """
+def test_order_four_curl_nests_order_three() -> None:
+    """Order 4's curl columns 0-44 match order 3 exactly (nesting).
+    Edge type 3 (cols 45-50) are gradient fields with zero curl;
+    col 81 (gb4) curl is left unset (zero)."""
     points = np.array([[0.1, 0.2, 0.3], [0.25, 0.25, 0.25], [0.05, 0.1, 0.7]])
-    shape = shape_3d(4, points)
-    zero = np.where(np.all(shape.dNv == 0.0, axis=(0, 2)))[0].tolist()
-    expected = list(range(6, 12)) + [14, 18, 22, 26] + list(range(28, 40)) + [
-        42, 43, 50, 51, 58, 59, 66, 67, 78, 79, 80, 81,
-    ]
-    assert zero == expected
+    shape3 = shape_3d(3, points)
+    shape4 = shape_3d(4, points)
+
+    # First 45 curl columns match order 3 (nesting).
+    np.testing.assert_array_equal(shape4.dNv[:, :45, :], shape3.dNv[:, :45, :])
+
+    # Edge type 3 (cols 45-50) are gradient fields: zero curl.
+    assert np.all(shape4.dNv[:, 45:51, :] == 0.0)
+
+    # Col 81 (gb4) curl left unset (zero).
+    assert np.all(shape4.dNv[:, 81, :] == 0.0)
 
 
 def test_zero_curl_columns_follow_the_reference() -> None:

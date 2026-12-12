@@ -463,50 +463,45 @@ def _vector_basis3(
     if order == 3:
         return Nv, dNv
 
-    # p=4 (Shape.cpp:337-424).  Shape.cpp zeroes Nv/dNv before filling.
-    Nv = np.zeros_like(Nv)
-    dNv = np.zeros_like(dNv)
+    # p=4 (Shape.cpp:337-424).  Columns 0-44 keep the order-3 basis (nested) so
+    # p-multigrid can use the [4, 3, 2, 1] chain.  Columns 45-83 are the
+    # order-4-only enrichment: edge type 3, face types 6-11, volume types 3-11.
+    # Do NOT zero Nv/dNv — order 3's columns 0-44 must survive.
+    # (curl_factor is not defined in this scope; 3D curls are already physical
+    #  since dl holds physical gradients, so no scaling is applied here.)
     tet_edge_p4 = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
     for e, (i, j) in enumerate(tet_edge_p4):
         li, lj = l[:, i], l[:, j]
-        col(e, sc(li, G[j]) - sc(lj, G[i]))
-        curl(e, 2.0 * X(i, j))
-        col(6 + e, 4.0 * (sc(li, G[j]) + sc(lj, G[i])))
-        dfi = 2.0 * li * lj - lj * lj
-        dfj = li * li - 2.0 * li * lj
-        col(28 + e, sc(dfi, G[i]) + sc(dfj, G[j]))
+        # Edge type 3 (order-4-only), cols 45-50.
         dhi = 3.0 * li * li * lj - 4.0 * li * lj * lj + lj * lj * lj
         dhj = li * li * li - 4.0 * li * li * lj + 3.0 * li * lj * lj
-        col(34 + e, sc(dhi, G[i]) + sc(dhj, G[j]))
+        col(45 + e, sc(dhi, G[i]) + sc(dhj, G[j]))
+        curl(45 + e, 0.0)  # gradient field: zero curl
 
+    # Face types 6-11 (order-4-only), cols 51-74: six _face_p4 functions per face.
     tet_face_vert_p4 = ((1, 2, 3), (0, 2, 3), (0, 1, 3), (0, 1, 2))
     for f, (a, b, c) in enumerate(tet_face_vert_p4):
-        for k in range(12):
+        for k in range(6):
             N3, C3 = _face_p4_batch(k, l[:, a], l[:, b], l[:, c],
                                   G[a], G[b], G[c])
-            out = (12 + 4 * f + k) if k < 4 else (40 + 8 * f + (k - 4))
+            out = 51 + 6 * f + k
             col(out, N3)
             curl(out, C3)
 
+    # Volume types 3-11 (order-4-only), cols 75-83.
     b4 = n0 * n1 * n2 * n3
     gb4 = (sc(n1 * n2 * n3, G[0]) + sc(n0 * n2 * n3, G[1])
            + sc(n0 * n1 * n3, G[2]) + sc(n0 * n1 * n2, G[3]))
     for a in range(3):
-        other = [t for t in range(4) if t != a]
-        o0, o1, o2 = other
-        d = (sc(l[:, o1] * l[:, o2], G[o0])
-             + sc(l[:, o0] * l[:, o2], G[o1])
-             + sc(l[:, o0] * l[:, o1], G[o2]))
-        col(72 + a, sc(l[:, a], d))
-        curl(72 + a, np.cross(G[a], d))
-    for a in range(3):
         col(75 + a, sc(b4, G[a]))
         curl(75 + a, np.cross(gb4, G[a]))
-    col(78, gb4)
-    for a in range(3):
-        col(79 + a, sc(l[:, a], gb4) + sc(b4, G[a]))
+    col(81, gb4)
+    # curl at col 81 left at zero (reference leaves it unset)
     W01 = sc(n0, G[1]) - sc(n1, G[0])
     W02 = sc(n0, G[2]) - sc(n2, G[0])
+    # Cols 78-80: sc(l[:,a], gb4) + sc(b4, G[a]) (reference leaves curls unset)
+    for a in range(3):
+        col(78 + a, sc(l[:, a], gb4) + sc(b4, G[a]))
     col(82, sc(b4, W01))
     curl(82, np.cross(gb4, W01) + sc(2.0 * b4, X(0, 1)))
     col(83, sc(b4, W02))

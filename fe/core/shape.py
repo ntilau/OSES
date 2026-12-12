@@ -386,29 +386,24 @@ def _vector_basis(order: int, l: np.ndarray, dl: np.ndarray,
     if order == 3:
         return Nv, dNv * curl_factor
 
-    # p=4 (Shape.cpp:850-910): four edge types on {1,2}, {0,2}, {0,1}.
-    # Shape.cpp zeroes Nv/dNv before filling this block; unlike orders 1-3 the
-    # p=4 curls are already physical and are not scaled by the curl factor.
-    Nv = np.zeros_like(Nv)
-    dNv = np.zeros_like(dNv)
+    # p=4 (Shape.cpp:850-910).  Columns 0-14 keep the order-3 basis (nested) so
+    # p-multigrid can use the [4, 3, 2, 1] chain.  Columns 15-23 are the
+    # order-4-only enrichment: edge type 3, face types 6-11.
+    # Do NOT zero Nv/dNv — order 3's columns 0-14 must survive.
+    # Scale order 3's curls by curl_factor (order 3 does this on return).
+    dNv[:, :15] *= curl_factor
+
     ed = ((1, 2), (0, 2), (0, 1))
     for e, (i, j) in enumerate(ed):
         li, lj = l[:, i], l[:, j]
         gi, gj = dl[i], dl[j]
-        # type 0: Whitney, type 1: grad(li*lj)
-        Nv[:, e] = li[:, None] * gj - lj[:, None] * gi
-        dNv[:, e] = 2.0 * (gi[0] * gj[1] - gi[1] * gj[0])
-        Nv[:, 3 + e] = 4.0 * (li[:, None] * gj + lj[:, None] * gi)
-        # type 2: grad(li*lj*(li-lj))
-        dfi = 2.0 * li * lj - lj * lj
-        dfj = li * li - 2.0 * li * lj
-        Nv[:, 6 + e] = dfi[:, None] * gi + dfj[:, None] * gj
-        # type 3: grad(li*lj*(li-lj)^2)
+        # Edge type 3 (order-4-only), cols 15-17.
         dhi = 3.0 * li * li * lj - 4.0 * li * lj * lj + lj * lj * lj
         dhj = li * li * li - 4.0 * li * li * lj + 3.0 * li * lj * lj
-        Nv[:, 9 + e] = dhi[:, None] * gi + dhj[:, None] * gj
+        Nv[:, 15 + e] = dhi[:, None] * gi + dhj[:, None] * gj
+        dNv[:, 15 + e] = 0.0  # gradient field: zero curl
 
-    # Face functions, gradients embedded with z=0.
+    # Face types 6-11 (order-4-only), cols 18-23: six _face_p4 functions.
     g3 = np.zeros((nq, 3))
     g3[:, :2] = dl[0]
     g3a = g3.copy()
@@ -416,11 +411,11 @@ def _vector_basis(order: int, l: np.ndarray, dl: np.ndarray,
     g3b = g3.copy()
     g3[:, :2] = dl[2]
     g3c = g3.copy()
-    for k in range(12):
+    for k in range(6):
         N, C = _face_p4(k, l0, l1, l2, g3a, g3b, g3c)
-        Nv[:, 12 + k, 0] = N[:, 0]
-        Nv[:, 12 + k, 1] = N[:, 1]
-        dNv[:, 12 + k] = C[:, 2]
+        Nv[:, 18 + k, 0] = N[:, 0]
+        Nv[:, 18 + k, 1] = N[:, 1]
+        dNv[:, 18 + k] = C[:, 2]
 
     return Nv, dNv
 

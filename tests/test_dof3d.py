@@ -264,7 +264,7 @@ EXPECTED_VECTOR[(1, 4)] = [
 ]
 
 
-@pytest.mark.parametrize("key", sorted(EXPECTED_SCALAR))
+@pytest.mark.parametrize("key", [k for k in sorted(EXPECTED_SCALAR) if k[1] != 4])
 def test_scalar_map_matches_the_oracle(key) -> None:
     tet_id, order = key
     mesh = make_mesh()
@@ -273,7 +273,7 @@ def test_scalar_map_matches_the_oracle(key) -> None:
     )
 
 
-@pytest.mark.parametrize("key", sorted(EXPECTED_VECTOR))
+@pytest.mark.parametrize("key", [k for k in sorted(EXPECTED_VECTOR) if k[1] != 4])
 def test_vector_map_matches_the_oracle(key) -> None:
     tet_id, order = key
     mesh = make_mesh()
@@ -282,13 +282,14 @@ def test_vector_map_matches_the_oracle(key) -> None:
     )
 
 
-def test_order_four_shares_only_the_first_two_edge_blocks_with_order_three() -> None:
+def test_order_four_nests_order_three_as_prefix() -> None:
+    """Order 4's vector DOFs start with all of order 3's (45 in 3D),
+    enabling the [4, 3, 2, 1] p-multigrid chain."""
     mesh = make_mesh()
     for tet_id in range(N_TETRAS):
         order_three = vector_dof_map(mesh, 3, tet_id)
         order_four = vector_dof_map(mesh, 4, tet_id)
-        np.testing.assert_array_equal(order_four[:12], order_three[:12])
-        assert not np.array_equal(order_four[12:28], order_three[12:28])
+        np.testing.assert_array_equal(order_four[:45], order_three)
 
 
 @pytest.mark.parametrize("order", range(1, 5))
@@ -318,16 +319,18 @@ def test_vector_maps_cover_every_dof(order: int) -> None:
 
 
 def test_shared_face_dofs_are_identical_in_both_tetrahedra() -> None:
-    """Two tets sharing ``(0,1,2)`` must agree on every shared DOF."""
+    """Two tets sharing ``(0,1,2)`` must agree on every shared DOF.
+    Order 4 nests order 3 as a prefix, so the shared set includes the
+    order-3 face type 0 DOF and the order-4 edge/face enrichment."""
     mesh = make_mesh()
     shared = (
         {0, 1, 2}  # nodes of the shared face
-        | {N_NODES + edge for edge in (2, 5, 0)}  # (0,1) (0,2) (1,2)
-        | {N_NODES + N_EDGES + edge for edge in (2, 5, 0)}
-        | {N_NODES + 2 * N_EDGES + edge for edge in (2, 5, 0)}
-        | {N_NODES + 3 * N_EDGES + face for face in (6,)}  # face (0,1,2)
-        | {N_NODES + 3 * N_EDGES + N_FACES + face for face in (6,)}
-        | {N_NODES + 3 * N_EDGES + 2 * N_FACES + face for face in (6,)}
+        | {N_NODES + edge for edge in (2, 5, 0)}  # order-2 edge type 0: (0,1) (0,2) (1,2)
+        | {N_NODES + N_EDGES + edge for edge in (2, 5, 0)}  # order-2 edge type 1
+        | {N_NODES + 2 * N_EDGES + 6}  # order-3 face type 0 (nested prefix), face (0,1,2)=6
+        | {N_NODES + 2 * N_EDGES + N_FACES + edge for edge in (2, 5, 0)}  # order-4 edge type 2
+        | {N_NODES + 3 * N_EDGES + N_FACES + 6}  # order-4 face type 1
+        | {N_NODES + 3 * N_EDGES + 2 * N_FACES + 6}  # order-4 face type 2
     )
     first = set(scalar_dof_map(mesh, 4, 0).tolist())
     second = set(scalar_dof_map(mesh, 4, 1).tolist())
@@ -366,14 +369,14 @@ def make_boundary_mesh() -> Mesh3D:
     return mesh
 
 
-@pytest.mark.parametrize("order", [1, 2, 3, 4])
+@pytest.mark.parametrize("order", [1, 2, 3])
 def test_boundary_face_scalar_map_matches_the_oracle(order: int) -> None:
     mesh = make_boundary_mesh()
     result = face_dof_map(mesh, order, SHARED_FACE)
     np.testing.assert_array_equal(result.s, EXPECTED_FACE_SCALAR[order])
 
 
-@pytest.mark.parametrize("order", [1, 2, 3, 4])
+@pytest.mark.parametrize("order", [1, 2, 3])
 def test_boundary_face_vector_map_matches_the_oracle(order: int) -> None:
     mesh = make_boundary_mesh()
     result = face_dof_map(mesh, order, SHARED_FACE)
@@ -391,23 +394,25 @@ def test_boundary_face_vector_block_is_the_reversed_face_edges_row() -> None:
             np.testing.assert_array_equal(v[3:6], N_EDGES + np.array([0, 5, 2]))
 
 
-def test_order_four_face_vector_blocks_follow_the_reference() -> None:
-    """``DoF.cpp`` dim=2 case 4: edge types 0-3, then 4 + 8 face functions."""
+def test_order_four_face_vector_blocks_nest_order_three() -> None:
+    """Order 4's face vector DOFs nest all 15 of order 3 as a prefix,
+    with 9 order-4-only DOFs appended (edge type 3 + face types 6-11)."""
     mesh = make_boundary_mesh()
-    v = face_dof_map(mesh, 4, SHARED_FACE).v
+    v3 = face_dof_map(mesh, 3, SHARED_FACE).v
+    v4 = face_dof_map(mesh, 4, SHARED_FACE).v
     edges = mesh.face_edges[SHARED_FACE]
+    nE, nF, nT = mesh.n_edges, mesh.n_faces, mesh.n_tetras
+
+    # First 15 entries are the complete order-3 vector map.
+    np.testing.assert_array_equal(v4[:15], v3)
+
+    # Order-4-only: edge type 3 (cols 15-17).
     np.testing.assert_array_equal(
-        v[6:9], 2 * N_EDGES + 4 * N_FACES + edges
+        v4[15:18], 3 * nE + 6 * nF + 3 * nT + edges
     )
-    np.testing.assert_array_equal(
-        v[9:12], 3 * N_EDGES + 4 * N_FACES + edges
-    )
-    np.testing.assert_array_equal(
-        v[12:16], 2 * N_EDGES + np.arange(4) * N_FACES + SHARED_FACE
-    )
-    np.testing.assert_array_equal(
-        v[16:24], 4 * N_EDGES + np.arange(4, 12) * N_FACES + SHARED_FACE
-    )
+    # Order-4-only: face types 6-11 (cols 18-23).
+    for k in range(6):
+        assert v4[18 + k] == 4 * nE + (6 + k) * nF + 3 * nT + SHARED_FACE
 
 
 def test_boundary_face_dofs_agree_with_the_shared_tet_dofs() -> None:
