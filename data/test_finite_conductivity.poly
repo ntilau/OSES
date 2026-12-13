@@ -1,0 +1,42 @@
+# Formula EM_ETZ_FW_EIG
+# Simple 2D rectangular cross-section with FiniteConductivity walls.
+# Box: x in [-2mm, 2mm], y in [0, 1mm]
+# Bottom wall (y=0): FiniteConductivity copper (sigma=5.8e7)
+# Top/side walls: PerfectE
+# Interior: air
+
+8 2 1 1
+1 -2e-3   0        0 1
+2  2e-3   0        0 1
+3  2e-3   1e-3     0 1
+4 -2e-3   1e-3     0 1
+5  0      0        0 1     # midpoint of bottom wall
+6  0      1e-3     0 1     # midpoint of top wall
+7 -2e-3   0.5e-3   0 1     # midpoint of left wall
+8  2e-3   0.5e-3   0 1     # midpoint of right wall
+
+# SEGMENTS: num_segments  num_markers
+# idx  v1  v2  marker
+8 1
+1 1 5 99      # bottom wall left half: FiniteConductivity
+2 5 2 99      # bottom wall right half: FiniteConductivity
+3 2 8 1       # right wall top half: PerfectE
+4 8 3 1       # right wall bottom half: PerfectE
+5 3 6 1       # top wall right half: PerfectE
+6 6 4 1       # top wall left half: PerfectE
+7 4 7 1       # left wall top half: PerfectE
+8 7 1 1       # left wall bottom half: PerfectE
+
+# HOLES: num_holes
+0
+
+# REGIONS: num_regions
+# idx  x  y  label  max_area
+1
+1 0 0.5e-3 1 1e-8   # air
+
+#Regions 1
+AIR 1 1 0 0 air
+#Boundaries 2
+BOTTOM 99 FiniteConductivity 1 58000000
+WALLS 1 PerfectE
