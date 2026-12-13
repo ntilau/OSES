@@ -126,7 +126,10 @@ class RunPlan:
         if self.assembly == "em_v_qs" and self.options.freq != 0.0:
             raise UsageError("em_v_qs requires +f 0")
         if self.assembly == "em_atv_fw_eig" and self.model.dimension != 3:
-            raise UsageError("em_atv_fw_eig requires a 3D .poly model")
+            raise UsageError(
+                "em_atv_fw_eig requires a 3D .poly model; "
+                "use em_etz_fw_eig for 2D cross-section eigenanalysis"
+            )
 
 
 def load_model(name: str, data: Optional[str | Path] = None) -> ModelInfo:
