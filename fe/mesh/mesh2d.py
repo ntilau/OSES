@@ -286,7 +286,12 @@ class Mesh2D:
 
     # ── material lookup ─────────────────────────────────────────────────────
     def material_for_face(self, face_id: int) -> Optional[Solid]:
-        """Return the material the oracle would use, or ``None`` for vacuum."""
+        """Return the material the oracle would use, or ``None`` for vacuum.
+
+        ``#Regions`` region attributes are the 0-based line indices of the
+        ``#Solids`` section (see ``Solid.label = len(info.solids)``), so the
+        ``materials`` dict is consulted directly with the face's label.
+        """
         return self.materials.get(int(self.face_labels[face_id]))
 
     def material_properties(self, face_id: int) -> tuple:

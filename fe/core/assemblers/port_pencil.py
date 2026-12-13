@@ -223,17 +223,20 @@ def _port_eigenpairs_arpack_block(
         return None
 
     def b_vec(x: np.ndarray) -> np.ndarray:
-        """B * [x; 0] = [Tt2_fv @ x; 0]."""
+        """B_schur * [x; 0] applied implicitly: ``B_schur x = Tt2 x - G (D^{-1} (G^H x))``,
+        with the scalar-block solve reusing the factored ``D``.  Returns the
+        full ``(numtot,)`` right-hand side ``[B_schur x; 0]``.
+        """
+        x = np.asarray(x, dtype=complex).reshape(n)
         b = np.zeros(numtot, dtype=complex)
-        b[:n] = Tt2_fv @ x
+        b[:n] = Tt2_fv @ x - Gf @ splu_D.solve(Gf.conj().T @ x)
         return b
 
     def matvec(x: np.ndarray) -> np.ndarray:
-        """Shift-invert: (M)^{-1} * B * [x; 0], return edge block."""
+        """Shift-invert: (M)^{-1} * B_schur * [x; 0], return edge block."""
         x = np.asarray(x, dtype=complex).reshape(n)
-        b = b_vec(x)
         try:
-            sol = lu.solve(b)
+            sol = lu.solve(b_vec(x))
         except RuntimeError:
             return np.zeros(n, dtype=complex)
         return sol[:n].reshape(n)
@@ -245,7 +248,9 @@ def _port_eigenpairs_arpack_block(
     rng = np.random.default_rng(0)
     v0 = rng.standard_normal(n) + 1j * rng.standard_normal(n)
     v0 = v0 / np.linalg.norm(v0)
-    k = min(max(nmodes * 6, 16), n - 1)
+    # Ask for only a few eigenvalues above nmodes: when one eigenvalue sits very
+    # close to the shift, requesting many returns the same Ritz value repeatedly.
+    k = min(max(nmodes + 2, 6), n - 1)
     if k < 1:
         return None
     ncv = min(2 * k + 1, n - 1)
@@ -279,18 +284,32 @@ def solve_reduced_pencil(
     nmodes: int,
     eig_tol: float = 0.0,
     solver: str = "auto",
+    physical_ok=None,
+    require_nmodes: bool = True,
 ) -> tuple:
     """Solve ``A_tt v = lam B_schur v`` with the reference's selection rule.
 
-    ``"auto"``/``"arpack"`` use shift-invert ARPACK; the result is accepted only
-    when it yields at least *nmodes* physical modes (``Re(kk + lam) > 0``).
+    ``"auto"``/``"arpack"`` use shift-invert ARPACK; when *require_nmodes* is
+    set the result is accepted only when it yields at least *nmodes* physical
+    modes as determined by *physical_ok* (default: ``Re(kk + lam) > 0``, i.e.
+    ``kc^2 > 0``).  The cross-section eigenproblem can legitimately have fewer
+    propagating modes than requested, so its caller passes
+    ``require_nmodes=False`` and takes however many converged modes exist.
     ``"dense"`` uses the full dense generalized eigensolve.  There is no dense
     fallback: if ARPACK does not converge or yields too few physical modes, an
     error is raised.
 
+    *physical_ok* is a callable accepting an array of ``kc^2 = kk + lam`` values
+    and returning a boolean mask of the physical modes.  The cross-section
+    eigenproblem passes ``kc^2 < kk`` so TEM-like modes (``kc^2 = 0``) are
+    included, while the waveport path keeps the historical ``kc^2 > 0`` rule.
+
     Returns ``(lam, vectors, label)`` where *label* is ``"arpack"`` or
     ``"dense"``.
     """
+    if physical_ok is None:
+        physical_ok = lambda kc2: np.real(kc2) > 0.0
+
     if solver == "dense":
         lam, vectors = _port_eigenpairs_dense(A_tt, B_schur)
         return (
@@ -311,8 +330,8 @@ def solve_reduced_pencil(
             "try solver='dense' or a different shift"
         )
     cand_lam, cand_vec = result
-    cand_phys = np.count_nonzero(np.real(kk + cand_lam) > 0.0)
-    if int(cand_phys) < nmodes:
+    cand_phys = np.count_nonzero(physical_ok(kk + cand_lam))
+    if require_nmodes and int(cand_phys) < nmodes:
         raise RuntimeError(
             f"ARPACK returned only {int(cand_phys)} physical modes, "
             f"fewer than the requested {nmodes}; try solver='dense' or "
@@ -374,6 +393,7 @@ def postprocess_modes(
     prev_beta=None,
     *,
     return_lambda: bool = False,
+    physical_ok=None,
 ) -> tuple:
     """Select, order, transform and B-orthonormalize the reduced-pencil modes.
 
@@ -391,15 +411,25 @@ def postprocess_modes(
     the reference's TFE reduction uses ``ModeBeta = sqrt(lambda)`` -- the
     eigenvalue's principal square root -- rather than the physical propagation
     constant.
+
+    *physical_ok* is a callable accepting an array of ``kc^2 = kk + lam`` values
+    and returning a boolean mask of the physical modes.  The default
+    ``kc^2 > 0`` matches the waveport reference (modes above cutoff).  The
+    cross-section eigenproblem passes ``kc^2 < kk`` so TEM-like modes
+    (``kc^2 = 0``) and propagating modes on dielectric (``kc^2 < kk``) are
+    included, while spurious evanescent eigenvalues with ``kc^2 > kk`` are
+    excluded.
     """
     lam = np.asarray(lam, dtype=complex)
     vectors = np.asarray(vectors, dtype=complex)
 
+    if physical_ok is None:
+        physical_ok = lambda kc2: np.real(kc2) > 0.0
+
     # Cutoff wavenumber squared: kc^2 = kk + lambda = k0^2 + (kc^2 - k0^2).
-    # Keep only physical waveguide modes (kc^2 > 0); the indefinite pencil
-    # (St - k0^2 Tt, Tt2) also yields spurious negative-kc^2 eigenvalues.
+    # Keep only physical modes as determined by *physical_ok*.
     kc2 = kk + lam
-    physical = np.real(kc2) > 0.0
+    physical = physical_ok(kc2)
     lam = lam[physical]
     vectors = vectors[:, physical]
     kc2 = kc2[physical]

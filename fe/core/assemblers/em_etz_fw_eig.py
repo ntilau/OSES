@@ -182,6 +182,64 @@ def _add(pieces, shape) -> sp.csr_matrix:
     return matrix.tocsr()
 
 
+def _vector_local_edge_indices(order: int) -> list:
+    """For each H(curl) column of ``face_dof_map``, the local geometric edge
+    index (0, 1, 2) it corresponds to, or ``None`` for face/interior DOFs.
+
+    Mirrors the column layout of :func:`fe.core.dof.face_dof_map`:
+
+    * order 1:  [e0, e1, e2]
+    * order 2:  [e0, e1, e2] (level 0), [e0, e1, e2] (level 1), [face, face]
+    * order 3:  levels 0-2 then face DOFs
+    * order 4:  edge levels 0-3 contiguous, then face DOFs
+
+    The three geometric edges of a face are ordered as in Shape.cpp's 2D edge
+    functions: column 0 = edge (n1, n2), column 1 = edge (n0, n2),
+    column 2 = edge (n0, n1).
+    """
+    if order == 1:
+        return [0, 1, 2]
+    if order == 2:
+        return [0, 1, 2, 0, 1, 2, None, None]
+    if order == 3:
+        return [0, 1, 2, 0, 1, 2, None, None, 0, 1, 2, None, None, None, None]
+    # order 4: edge levels 0-3 contiguous (cols 0-11), then face DOFs (cols 12-23)
+    return [0, 1, 2, 0, 1, 2, None, None, 0, 1, 2, None, None, None, None,
+            0, 1, 2, None, None, None, None, None, None]
+
+
+def _orientation_signs(order: int, nodes: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Per-H(curl)-column orientation sign of one face.
+
+    The mesh stores every edge sorted ascending (``min -> max``) and the faces
+    are index-sorted, so the geometric direction of each local edge
+    (``(n1, n2)``, ``(n0, n2)``, ``(n0, n1)`` as in Shape.cpp) is lost.  The C++
+    oracle keeps directed edges, which makes adjacent triangles traverse shared
+    edges in opposite directions and keeps the discrete gradient curl-free.
+
+    Return ``sign[c] = +1`` when the local edge direction of column ``c``
+    matches the sorted storage direction, ``-1`` otherwise.  Face/interior
+    columns get ``+1``.  Applying ``sign_i * sign_j`` to ``St``/``Tt``/``Tt2``
+    and ``sign_i`` to ``G`` at assembly restores a consistently oriented edge
+    basis: ``St @ (C V) == 0`` (gradient fields are curl-free) and the discrete
+    integration-by-parts identity ``G^H (C V) == +/- D V`` holds, which is what
+    lets a TEM-like mode sit at ``kc^2 = kk + lambda ~= 0``.
+    """
+    n0, n1, n2 = (int(nodes[0]), int(nodes[1]), int(nodes[2]))
+    # C++ local direction per geometric edge vs sorted (min -> max) storage.
+    edge_signs = np.array(
+        [1.0 if n1 < n2 else -1.0,   # col 0: edge (n1, n2), direction n1 -> n2
+         1.0 if n0 < n2 else -1.0,   # col 1: edge (n0, n2), direction n0 -> n2
+         1.0 if n0 < n1 else -1.0],  # col 2: edge (n0, n1), direction n0 -> n1
+        dtype=float,
+    )
+    signs = np.ones(v.shape[0], dtype=float)
+    for col, edge_idx in enumerate(_vector_local_edge_indices(order)):
+        if edge_idx is not None:
+            signs[col] = edge_signs[edge_idx]
+    return signs
+
+
 def _assemble_blocks(mesh, order: int):
     """Assemble the six global blocks with the oracle's material scaling."""
     n_edges = vector_dof_count(mesh, order)
@@ -201,17 +259,23 @@ def _assemble_blocks(mesh, order: int):
         maxepsr = max(maxepsr, epsr)
         maxmur = max(maxmur, mur)
 
-        geo = np.asarray(mesh.nodes[mesh.faces[face_id], :2], dtype=float)
+        nodes = mesh.faces[face_id]
+        geo = np.asarray(mesh.nodes[nodes, :2], dtype=float)
         element = element_matrices_2d_mixed(order, geo)
         cdof = face_dof_map(mesh, order, face_id)
         v, s = cdof.v, cdof.s
 
-        st_parts.append(_triplets(v, v, element.St / mur))
-        tt_parts.append(_triplets(v, v, element.Tt * epsr))
-        tt2_parts.append(_triplets(v, v, element.Tt / mur))
+        # Restore the edge orientation lost when the mesh stores every edge
+        # sorted ascending.  sign_i * sign_j keeps the operators symmetric.
+        signs = _orientation_signs(order, nodes, v)
+        sgn_vv = np.outer(signs, signs)
+
+        st_parts.append(_triplets(v, v, (element.St * sgn_vv) / mur))
+        tt_parts.append(_triplets(v, v, (element.Tt * sgn_vv) * epsr))
+        tt2_parts.append(_triplets(v, v, (element.Tt * sgn_vv) / mur))
         sz_parts.append(_triplets(s, s, element.Sz / mur))
         tz_parts.append(_triplets(s, s, element.Tz * epsr))
-        g_parts.append(_triplets(v, s, element.G / mur))
+        g_parts.append(_triplets(v, s, (element.G * signs[:, None]) / mur))
 
     return (
         _add(st_parts, (n_edges, n_edges)),
@@ -290,14 +354,20 @@ def _dirichlet_node_dofs(mesh, order: int, bc_types: Dict[int, str]) -> np.ndarr
     return np.array(sorted(dofs), dtype=np.int64)
 
 
-def _physical_subset(lam, vectors, kk, num_modes):
-    """Keep the ``num_modes`` lowest-cutoff physical modes (``kc^2 = kk + lam > 0``).
+def _physical_subset(lam, vectors, kk, num_modes, physical_ok=None):
+    """Keep the ``num_modes`` lowest-cutoff physical modes.
 
-    Eigenpairs are sorted by ascending real ``kc^2``; only physical (propagating
-    or cutoff) modes are retained.  Returns aligned ``(lam_sub, vec_sub)``.
+    Eigenpairs are sorted by ascending real ``kc^2 = kk + lam``; only modes for
+    which *physical_ok* returns true are retained.  The default
+    ``kc^2 > 0.0`` matches the waveport reference; the cross-section
+    eigenproblem passes ``kc^2 < kk`` so TEM-like modes (``kc^2 < 0`` on
+    dielectric lines) and propagating modes are retained.  Returns aligned
+    ``(lam_sub, vec_sub)``.
     """
+    if physical_ok is None:
+        physical_ok = lambda kc2: np.real(kc2) > 0.0
     kc2 = np.real(kk + lam)
-    physical = kc2 > 0.0
+    physical = physical_ok(kc2)
     idx = np.argsort(kc2, kind="stable")
     keep = idx[physical[idx]][:num_modes]
     return lam[keep], vectors[:, keep]
@@ -314,7 +384,60 @@ def _max_residual(A_tt, B_schur, V, lam):
     return max(residuals) if residuals else 0.0
 
 
-def _solve_multilevel(A_tt, B_schur, positions, num_modes, kk, numt):
+#: Relative generalized residual tolerance used to weed out spurious Ritz
+#: values.  Shift-invert ARPACK on the indefinite cross-section pencil can
+#: converge clusters of Ritz values that are not true eigenpairs
+#: (``||A v - lam B v|| / ||B v|| ~ 1e9 on a 1000-DoF cross-section), while the
+#: TEM-like mode converges to round-off level (``~1e-6``).  The fifteen-order
+#: gap makes a fixed threshold safe; anything above it is not an eigenpair.
+RESIDUAL_TOL = 1e-4
+
+
+def _converged_subset(A_tt, apply_B, lam, vectors, kk, num_modes):
+    """Keep small-residual physical modes, ordered by ascending ``kc^2``.
+
+    ARPACK Ritz values that are not true eigenpairs fail the generalized
+    residual ``||A v - lam B v|| / ||B v||`` by orders of magnitude and are
+    dropped here.  The surviving modes are sorted by ascending real
+    ``kc^2 = kk + lam`` (lowest cutoff first -- TEM-like modes on dielectric
+    lines sit at ``kc^2 < 0`` and come out first) and truncated to *num_modes*.
+    """
+    kept = []
+    for j in range(lam.size):
+        v = vectors[:, j]
+        Bv = apply_B(v)
+        r = A_tt @ v - lam[j] * Bv
+        denom = float(np.linalg.norm(Bv))
+        # For TEM-like modes the Schur complement annihilates the mode (Bv ~ 0),
+        # so a purely relative residual ||r||/||Bv|| is meaningless.  Normalize by
+        # the larger side of the eigen equation (or 1.0 as an absolute floor).
+        scale = max(denom, float(np.linalg.norm(A_tt @ v)), 1.0)
+        res = float(np.linalg.norm(r) / scale)
+        if res < RESIDUAL_TOL:
+            kept.append(j)
+    if not kept:
+        return lam[:0], vectors[:, :0]
+    kept = np.asarray(kept, dtype=int)
+    lam2 = lam[kept]
+    vec2 = vectors[:, kept]
+    kc2 = np.real(kk + lam2)
+    take = min(int(num_modes), int(lam2.size))
+    order = np.argsort(kc2, kind="stable")[:take]
+    lam2 = lam2[order]
+    vec2 = vec2[:, order]
+    kc2 = kc2[order]
+    # Drop near-duplicate Ritz values: when one eigenvalue sits very close to
+    # the shift, ARPACK can return it repeatedly.  Keep only the first copy of
+    # each distinct kc^2 (relative gap > 1e-6).
+    keep_mask = np.ones(lam2.size, dtype=bool)
+    for j in range(1, lam2.size):
+        if abs(kc2[j] - kc2[j - 1]) <= 1e-6 * max(1.0, abs(kc2[j])):
+            keep_mask[j] = False
+    return lam2[keep_mask], vec2[:, keep_mask]
+
+
+def _solve_multilevel(A_tt, B_schur, positions, num_modes, kk, numt,
+                      physical_ok=None):
     """Coarse-to-fine Rayleigh-Ritz mode projection on nested p-levels.
 
     ``positions`` are finest-first position arrays from
@@ -344,7 +467,7 @@ def _solve_multilevel(A_tt, B_schur, positions, num_modes, kk, numt):
     A_c = A_tt[np.ix_(pos_c, pos_c)].toarray()
     B_c = B_schur[np.ix_(pos_c, pos_c)]
     lam, V_level = scipy.linalg.eig(A_c, B_c)
-    lam, V_level = _physical_subset(lam, V_level, kk, num_modes)
+    lam, V_level = _physical_subset(lam, V_level, kk, num_modes, physical_ok)
     stats["per_level"].append(
         {
             "level": 0,
@@ -372,7 +495,7 @@ def _solve_multilevel(A_tt, B_schur, positions, num_modes, kk, numt):
         A_p = V_prol.conj().T @ A_l @ V_prol
         B_p = V_prol.conj().T @ B_l @ V_prol
         lam_p, ritz = scipy.linalg.eig(A_p, B_p)
-        lam_p, ritz = _physical_subset(lam_p, ritz, kk, num_modes)
+        lam_p, ritz = _physical_subset(lam_p, ritz, kk, num_modes, physical_ok)
 
         # Map Ritz vectors back to level-li DOF space.
         V_level = V_prol @ ritz
@@ -436,8 +559,12 @@ def assemble_em_etz_fw_eig(
         Number of eigenmodes to compute (clamped to ``[1, numtot]``);
         ``None`` or 0 uses the default of 5.
     shift : float | None
-        User-specified shift; defaults to ``-k0^2 * maxepsr * maxmur``, the
-        same default as the waveport mode computation.  Must be non-zero.
+        User-specified shift; defaults to ``-k0^2``.  The TEM-like mode sits
+        at ``lambda = -kk = -k0^2`` (``kc^2 = 0``), the bottom of the spectrum
+        for any cross-section, so shift-invert with ``sigma = -kk`` targets it
+        directly.  The waveport-style ``-k0^2 * maxepsr * maxmur`` lands deep in
+        the evanescent region for dielectric lines and misses the fundamental.
+        Must be non-zero.
     ortho : bool
         Accepted for compatibility; the Schur-complement formulation needs no
         Cangellaris projection, so this has no effect.
@@ -504,7 +631,16 @@ def assemble_em_etz_fw_eig(
     numtot = numt + numz
 
     if shift is None:
-        shift = -kk * maxepsr * maxmur
+        # The TEM-like mode sits at lambda = -kk = -k0^2 (kc^2 = 0), the bottom
+        # of the spectrum for any cross-section -- dielectric loading only raises
+        # the higher modes.  Shift-invert with sigma = -kk targets it directly;
+        # the old waveport default -kk*maxepsr*maxmur lands deep in the
+        # evanescent region for dielectric lines and misses the fundamental.
+        # Nudge the shift slightly away from -kk: when a mode (typically TEM)
+        # sits exactly at the shift, the block shift-invert matrix is exactly
+        # singular and splu fails.  A relative nudge of 1e-9 is far below any
+        # discretization error and does not bias the computed eigenvalues.
+        shift = -kk * (1.0 + 1e-9)
 
     system = EMETZEigSystem(
         mesh=mesh,
@@ -601,7 +737,8 @@ def assemble_em_etz_fw_eig(
             mesh, order, free_v, kind="vector", port_count=0
         )
         lam, vectors, ml_stats = _solve_multilevel(
-            A_tt, B_schur, positions, num_modes, kk, numt
+            A_tt, B_schur, positions, num_modes, kk, numt,
+            physical_ok=lambda kc2: np.real(kc2) < kk,
         )
 
         def apply_B(x):
@@ -614,6 +751,13 @@ def assemble_em_etz_fw_eig(
 
     elif not use_block_sparse:
         # Dense path: form B_schur as numt×numt only (not numtot×numtot).
+        # The cross-section eigenproblem uses ARPACK shift-invert because the
+        # Schur complement B_schur is indefinite (the scalar block D = Sz - kk*Tz
+        # is indefinite at frequencies above the lowest scalar resonance), which
+        # makes the dense generalized QZ solve (scipy.linalg.eig) return
+        # non-physical eigenvalues.  ARPACK shift-invert with the default shift
+        # (-kk) reliably finds the propagating modes including TEM-like modes
+        # (kc^2 ≈ 0).
         if numz > 0 and splu_D is not None:
             D_dense = D.toarray()
             Gf_dense = Gf.toarray()
@@ -624,19 +768,123 @@ def assemble_em_etz_fw_eig(
         else:
             B_schur = Tt2_fv.toarray()
 
-        lam, vectors, label = solve_reduced_pencil(
-            A_tt.toarray(), B_schur, kk, shift, num_modes, eig_tol, "dense"
-        )
+        try:
+            lam, vectors, label = solve_reduced_pencil(
+                A_tt.toarray(), B_schur, kk, shift, num_modes, eig_tol, solver,
+                physical_ok=lambda kc2: np.real(kc2) < kk,
+                require_nmodes=False,
+            )
+        except RuntimeError:
+            # Shift-invert ARPACK failed to converge -- common on small
+            # problems where the Krylov space degenerates (its start vector is
+            # random).  Fall back to the dense generalized solve, which is
+            # exact here (numt x numt only, B_schur already formed above).
+            lam, vectors, label = solve_reduced_pencil(
+                A_tt.toarray(), B_schur, kk, shift, num_modes, eig_tol, "dense",
+                physical_ok=lambda kc2: np.real(kc2) < kk,
+                require_nmodes=False,
+            )
 
         def apply_B(x):
             return B_schur @ x
 
     else:
-        lam, vectors = result
-        label = "arpack"
-
+        # Block-sparse ARPACK path: factor the sparse block system once and
+        # apply the Schur complement implicitly (no dense numt×numt matrix).
         def apply_B(x):
             return Tt2_fv @ x - Gf @ splu_D.solve(Gf.conj().T @ x)
+
+        result = _port_eigenpairs_arpack_block(
+            A_tt, Tt2_fv, D, Gf, shift, num_modes, eig_tol
+        )
+        if result is not None:
+            cand_lam, cand_vec = result
+            lam, vectors = _converged_subset(
+                A_tt, apply_B, cand_lam, cand_vec, kk, num_modes
+            )
+            label = "arpack"
+            if lam.size == 0:
+                result = None  # no converged physical mode -> dense fallback
+
+        if result is None:
+            # Block-sparse ARPACK did not converge or returned too few physical
+            # modes.  The dense fallback forms a numt x numt dense Schur
+            # complement -- unaffordable for large cross-sections -- so only
+            # fall back when numt is small enough.
+            if numt > 4000:
+                raise RuntimeError(
+                    "block-sparse ARPACK did not converge for the cross-section "
+                    f"pencil and the dense fallback is unaffordable at numt={numt}; "
+                    "try a different shift (+shift) or solver='dense'"
+                )
+            if numz > 0 and splu_D is not None:
+                D_dense = D.toarray()
+                Gf_dense = Gf.toarray()
+                B_schur = (
+                    Tt2_fv.toarray()
+                    - Gf_dense @ splu_D.solve(Gf_dense.conj().T)
+                )
+            else:
+                B_schur = Tt2_fv.toarray()
+
+            def apply_B(x):
+                return B_schur @ x
+
+            lam, vectors, label = solve_reduced_pencil(
+                A_tt.toarray(),
+                B_schur,
+                kk,
+                shift,
+                num_modes,
+                eig_tol,
+                "dense",
+                physical_ok=lambda kc2: np.real(kc2) < kk,
+            )
+
+    # ARPACK on the indefinite cross-section pencil can converge clusters of
+    # spurious Ritz values that are not true eigenpairs; the generalized
+    # residual weeds them out before post-processing.  (Dense and multilevel
+    # results are exact / already residual-checked and need no filtering.)
+    if label == "arpack":
+        lam, vectors = _converged_subset(
+            A_tt, apply_B, lam, vectors, kk, num_modes
+        )
+        if lam.size == 0:
+            # ARPACK found no converged physical mode (e.g. small problems
+            # where the Krylov space degenerates): fall back to the dense
+            # generalized solve when it is affordable, matching the reference
+            # behaviour of returning the full spectrum.
+            if numt <= 4000:
+                if numz > 0 and splu_D is not None:
+                    D_dense = D.toarray()
+                    Gf_dense = Gf.toarray()
+                    B_schur = (
+                        Tt2_fv.toarray()
+                        - Gf_dense @ splu_D.solve(Gf_dense.conj().T)
+                    )
+                else:
+                    B_schur = Tt2_fv.toarray()
+
+                def apply_B(x):
+                    return B_schur @ x
+
+                lam, vectors, label = solve_reduced_pencil(
+                    A_tt.toarray(),
+                    B_schur,
+                    kk,
+                    shift,
+                    num_modes,
+                    eig_tol,
+                    "dense",
+                    physical_ok=lambda kc2: np.real(kc2) < kk,
+                )
+            else:
+                raise RuntimeError(
+                    "ARPACK shift-invert returned no mode with an acceptable "
+                    "residual for the cross-section pencil and the dense "
+                    "fallback is unaffordable at this size; "
+                    "try a different shift"
+                )
 
     beta, mode_vec, mode_vecf = postprocess_modes(
         kk,
@@ -646,6 +894,7 @@ def assemble_em_etz_fw_eig(
         apply_B,
         num_modes,
         prev_beta=prev_beta,
+        physical_ok=lambda kc2: np.real(kc2) < kk,
     )
 
     system.mode_beta = beta

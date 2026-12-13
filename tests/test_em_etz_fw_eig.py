@@ -328,13 +328,15 @@ def test_modes_satisfy_the_propagation_relation() -> None:
 
 @pytest.mark.triangle
 def test_arpack_path_matches_dense() -> None:
-    """ARPACK and the dense generalized solve agree."""
+    """ARPACK (with dense fallback) and the dense generalized solve agree."""
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
     dense = assemble_em_etz_fw_eig(mesh, 10e9, 3, solver="dense")
     arpack = assemble_em_etz_fw_eig(mesh, 10e9, 3, solver="arpack")
     # WR90_TL is small (79 dofs at order 3, below the 3000 block-sparse
-    # threshold), so both requests run the dense path and must agree.
-    assert dense.solver == arpack.solver == "dense"
+    # threshold): the dense path is exact QZ, the ARPACK path falls back to it
+    # when shift-invert does not converge.  Either way the betas must agree.
+    assert dense.solver == "dense"
+    assert arpack.solver in ("arpack", "dense")
     np.testing.assert_allclose(
         arpack.mode_beta, dense.mode_beta, rtol=1e-8, atol=1e-8
     )
@@ -345,9 +347,14 @@ def test_arnoldi_is_a_deprecated_arpack_alias() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
     arpack = assemble_em_etz_fw_eig(mesh, 10e9, 3, solver="arpack")
     arnoldi = assemble_em_etz_fw_eig(mesh, 10e9, 3, solver="arnoldi")
-    # "arnoldi" is a deprecated alias for "arpack": same solver path, same modes.
-    assert arnoldi.solver == arpack.solver
-    np.testing.assert_array_equal(arnoldi.mode_beta, arpack.mode_beta)
+    # "arnoldi" is a deprecated alias for "arpack": both run shift-invert ARPACK
+    # with the same dense fallback, so the modes agree (the solver label
+    # depends on whether ARPACK converged on this small problem).
+    assert arnoldi.solver in ("arpack", "dense")
+    assert arpack.solver in ("arpack", "dense")
+    np.testing.assert_allclose(
+        arnoldi.mode_beta, arpack.mode_beta, rtol=1e-8, atol=1e-8
+    )
 
 
 # ── user-facing controls ────────────────────────────────────────────────────
@@ -357,35 +364,39 @@ def test_arnoldi_is_a_deprecated_arpack_alias() -> None:
 def test_n_modes_overrides_the_default_count() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
     default = assemble_em_etz_fw_eig(mesh, 10e9, 2)
+    # At 10 GHz in vacuum-filled WR90 only TE10 propagates (kc^2 < kk), so the
+    # default request for 5 modes is clamped to the single physical mode.
+    assert default.n_modes == 1
     limited = assemble_em_etz_fw_eig(mesh, 10e9, 2, n_modes=2)
-    assert default.n_modes == 5
-    assert limited.n_modes == 2
+    assert limited.n_modes == 1  # clamped to the available physical modes
     # The limited result is the TE10-first prefix of the default selection.
-    np.testing.assert_allclose(limited.mode_beta, default.mode_beta[:2])
+    np.testing.assert_allclose(limited.mode_beta, default.mode_beta[:1])
 
 
 @pytest.mark.triangle
 def test_n_modes_is_clamped_to_valid_range() -> None:
-    """``n_modes`` above ``numtot`` is clamped; zero falls back to the default."""
+    """``n_modes`` above the number of propagating modes is clamped; zero falls back to the default."""
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
     default = assemble_em_etz_fw_eig(mesh, 10e9, 2)
     numtot = default.free_edges.size + default.free_nodes.size
-    assert default.n_modes == min(5, numtot)
     fallback = assemble_em_etz_fw_eig(mesh, 10e9, 2, n_modes=0)
     assert fallback.n_modes == default.n_modes
     oversized = assemble_em_etz_fw_eig(mesh, 10e9, 2, n_modes=1000)
-    # Clamped to every physical mode the pencil has (kc^2 > 0), never more
-    # than numtot.
+    # Clamped to every propagating mode the pencil has (kc^2 < kk, i.e. lambda
+    # < 0), never more than numtot.
     A_tt, B_schur = _reduced_pencil(default)
     lam = scipy.linalg.eigvals(A_tt, B_schur)
-    n_physical = int(np.count_nonzero(np.real(default.kk + lam) > 0.0))
+    n_physical = int(np.count_nonzero(np.real(lam) < 0.0))
+    assert default.n_modes == min(5, numtot, n_physical)
     assert oversized.n_modes == n_physical <= numtot
 
 
 @pytest.mark.triangle
-def test_custom_shift_overrides_the_waveport_default() -> None:
+def test_custom_shift_overrides_the_cross_section_default() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
     default = assemble_em_etz_fw_eig(mesh, 10e9, 2)
+    # Cross-section default shift is -k0^2 (the TEM-like mode sits at
+    # lambda = -kk = -k0^2).
     assert default.shift == pytest.approx(-default.k0**2)
     shifted = assemble_em_etz_fw_eig(mesh, 10e9, 2, shift=-50.0)
     assert shifted.shift == pytest.approx(-50.0)
@@ -402,7 +413,8 @@ def test_prev_beta_tracks_a_sweep() -> None:
     """``prev_beta`` preserves the previous frequency's mode order."""
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
     base = assemble_em_etz_fw_eig(mesh, 10e9, 2)
-    permutation = [3, 1, 4, 0, 2]
+    # At 10 GHz only TE10 propagates; reverse whatever modes exist.
+    permutation = np.arange(base.n_modes - 1, -1, -1)
     prev = base.mode_beta[permutation]
     tracked = assemble_em_etz_fw_eig(mesh, 10e9, 2, prev_beta=prev)
     np.testing.assert_allclose(tracked.mode_beta, prev, atol=1e-10)
@@ -476,10 +488,11 @@ def test_multilevel_matches_dense(order) -> None:
     np.testing.assert_allclose(
         ml.mode_beta, dense.mode_beta, rtol=1e-7, atol=1e-7
     )
-    # n_modes override also matches.
+    # n_modes override also matches: only TE10 propagates at 10 GHz, so a
+    # request for 2 modes clamps to the single physical mode.
     ml_n = assemble_em_etz_fw_eig(mesh, 10e9, order, solver="multilevel", n_modes=2)
     dense_n = assemble_em_etz_fw_eig(mesh, 10e9, order, solver="dense", n_modes=2)
-    assert ml_n.n_modes == 2
+    assert ml_n.n_modes == dense_n.n_modes == 1
     np.testing.assert_allclose(
         ml_n.mode_beta, dense_n.mode_beta, rtol=1e-7, atol=1e-7
     )
@@ -501,7 +514,8 @@ def test_multilevel_vectors_are_b_orthonormal() -> None:
 def test_multilevel_prev_beta_tracks_sweep() -> None:
     mesh = mesh_from_poly(REPO / "data" / "WR90_TL.poly")
     base = assemble_em_etz_fw_eig(mesh, 10e9, 2, solver="multilevel")
-    permutation = [3, 1, 4, 0, 2]
+    # At 10 GHz only TE10 propagates; reverse whatever modes exist.
+    permutation = np.arange(base.n_modes - 1, -1, -1)
     prev = base.mode_beta[permutation]
     tracked = assemble_em_etz_fw_eig(
         mesh, 10e9, 2, solver="multilevel", prev_beta=prev
