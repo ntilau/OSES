@@ -925,25 +925,55 @@ def run_em_e_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
 
 
 def run_em_atv_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
-    """Driver for 3D A-V eigenmodes with waveport-aware dispatch.
+    """Driver for A-V eigenmodes with 2D/3D dimensional dispatch.
 
-    Mirrors :func:`run_em_etz_fw_eig` by branching on the model's content:
+    Mirrors :func:`run_em_etz_fw_eig` by branching on the model's dimension:
 
-    * **3D model with WavePort/LumpedPort boundaries** — waveguide port
-      eigenmode analysis using the em_av_fw port machinery (``_port_modes_av``,
-      shift-invert ARPACK on the full coupled [A, V] port pencil).  The port
-      mode table (beta, alpha, kc, cutoff, propagating) is reported through
-      ``result.notes``; no driven domain system is assembled and no Touchstone
-      file is written.
-    * **3D model without ports** — the domain eigenproblem
-      ``S_AA a = lambda M_schur a`` (the original ``em_atv_fw_eig`` behavior).
-    * **2D model** — rejected by :meth:`fe.api.RunPlan.validate` (the A-V
-      formulation is inherently 3D); use ``em_etz_fw_eig`` for 2D
-      cross-section eigenanalysis.
+    * **3D model** — domain eigenproblem ``S_AA a = lambda M_schur a`` (the
+      original ``em_atv_fw_eig`` behavior).  When WavePort/LumpedPort
+      boundaries are present, port eigenmode analysis is reported through
+      ``result.notes`` using the em_av_fw port machinery
+      (``_port_modes_av``, shift-invert ARPACK on the full coupled [A, V] port
+      pencil); no driven domain system is assembled and no Touchstone file is
+      written.
+    * **2D model** — triangular mesh via Triangle, domain eigenmodes only
+      (no waveport analysis in 2D).  Solves the 2D A-V Schur-complement
+      eigenproblem on edge (H(curl)) and nodal (H(grad)) DoFs.
     """
     options = plan.options
     result = _new_result(plan)
 
+    if plan.model.dimension == 2:
+        # ── 2D: triangular mesh via Triangle, domain eigenmodes only ──
+        t_mesh = time.perf_counter()
+        mesh = mesh_from_poly(
+            plan.model.path, _mesh_switches(plan), h_ord=options.h_ord
+        )
+        _log_mesh(log, mesh, time.perf_counter() - t_mesh)
+        _prepare_output(plan, mesh)
+        mesh.build_2d_edge_connectivity()
+
+        for freq in result.frequencies:
+            if log is not None:
+                log.frequency(freq)
+                t_freq = time.perf_counter()
+            t_assemble = time.perf_counter()
+            system = assemble_em_atv_fw_eig(
+                mesh,
+                freq,
+                options.p_ord,
+                n_modes=options.n_modes or None,
+                shift=options.shift or None,
+                solver=options.eig_solver,
+                eig_tol=options.eig_tol,
+            )
+            result.systems.append(system)
+            if log is not None:
+                log.assembly_and_solve(time.perf_counter() - t_assemble)
+                log.frequency_total(time.perf_counter() - t_freq)
+        return result
+
+    # ── 3D: original behavior, with or without waveports ──
     t_mesh = time.perf_counter()
     mesh = _mesh_for_plan(plan)
     _log_mesh(log, mesh, time.perf_counter() - t_mesh)

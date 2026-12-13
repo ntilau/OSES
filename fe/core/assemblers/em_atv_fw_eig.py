@@ -1,4 +1,4 @@
-"""3D domain eigenmodes using the A-V (H(curl) x H(grad)) formulation.
+"""Domain eigenmodes using the A-V (H(curl) x H(grad)) formulation.
 
 Solves the generalized eigenproblem obtained by eliminating the scalar
 (H(grad)) potential from the A-V system::
@@ -12,12 +12,16 @@ modes have ``lambda > 0`` (kc^2 > 0); ``lambda ~ 0`` modes are the
 curl-free/gauge null space and are filtered out.  Resonant frequencies are
 ``f_res = c0 * sqrt(lambda) / (2*pi)``.
 
-PerfectE boundaries constrain both V (scalar) and A (vector) DoFs.
-WavePort/LumpedPort boundaries are recognized: their port modes are computed
-with :func:`fe.core.assemblers.em_av_fw._port_modes_av` (reusing the em_av_fw
-waveport machinery) and their A/V DoFs are excluded from the domain
-eigenproblem, mirroring how the driven A-V solver replaces them with modal
-DoFs.
+Works on 2D triangular meshes and 3D tetrahedral meshes.  On 2D the element
+matrices come from :func:`fe.core.element_matrix.element_matrices_2d_mixed`
+(St, Tt, Sz, G) and PerfectE edges constrain both edge (A) and nodal (V) DoFs.
+On 3D the element matrices come from :func:`fe.core.element_matrix.element_matrices_3d`
+and PerfectE faces constrain both face (A) and nodal (V) DoFs.
+
+WavePort/LumpedPort boundaries are recognized on 3D: their port modes are
+computed with :func:`fe.core.assemblers.em_av_fw._port_modes_av` (reusing the
+em_av_fw waveport machinery) and their A/V DoFs are excluded from the domain
+eigenproblem.  No waveport analysis is performed on 2D.
 
 Only order-1 elements are assembled (one nodal scalar DoF per vertex, one
 edge DoF per mesh edge).  The generalized eigensolve is dense
@@ -43,7 +47,7 @@ from ..dof import (
     vector_dof_count,
     vector_dof_map,
 )
-from ..element_matrix import Material, element_matrices_3d
+from ..element_matrix import Material, element_matrices_2d_mixed, element_matrices_3d
 from .em_av_fw import (
     _collect_pec,
     _discrete_gradient_local,
@@ -52,6 +56,14 @@ from .em_av_fw import (
     _vector_dof_count_3d,
 )
 from .em_e_fw import _dense_to_sparse
+from .em_etz_fw_eig import (
+    _add,
+    _bc_type_map,
+    _dirichlet_dofs,
+    _dirichlet_node_dofs,
+    _orientation_signs,
+    _triplets,
+)
 from .errors import NullRightHandSideError
 
 __all__ = ["EMATVEigSystem", "assemble_em_atv_fw_eig"]
@@ -220,6 +232,55 @@ def _assemble_atv_blocks(mesh, order: int, dofnum_s: int, dofnum_v: int):
     return S_AA, TT_VV, TT_VA, TT_AA
 
 
+def _assemble_atv_blocks_2d(mesh, order: int, dofnum_s: int, dofnum_v: int):
+    """Assemble S_AA and the TT blocks on combined [V, A] DoFs for a 2D mesh.
+
+    Uses :func:`fe.core.element_matrix.element_matrices_2d_mixed` which provides:
+
+    * ``St`` — curl-curl on H(curl) edge DoFs  -> ``S_AA``
+    * ``Tt`` — mass on H(curl) edge DoFs       -> ``TT_AA``
+    * ``Sz`` — scalar stiffness on H1 DoFs     -> ``TT_VV``
+    * ``G``  — gradient coupling (edge x node)  -> ``TT_VA``
+
+    All blocks are scaled with ``1/mur`` as in the 3D path; edge orientation
+    signs are applied to keep adjacent triangles consistently oriented.
+    """
+    parts_s_aa: List[tuple] = []
+    parts_tt_vv: List[tuple] = []
+    parts_tt_va: List[tuple] = []
+    parts_tt_aa: List[tuple] = []
+
+    for face_id in range(mesh.n_faces):
+        _epsr, mur = mesh.material_properties(face_id)
+        nodes = mesh.faces[face_id]
+        geo = np.asarray(mesh.nodes[nodes, :2], dtype=float)
+        element = element_matrices_2d_mixed(order, geo)
+        cdof = face_dof_map(mesh, order, face_id)
+        v, s = cdof.v, cdof.s
+
+        signs = _orientation_signs(order, nodes, v)
+        sgn_vv = np.outer(signs, signs)
+
+        # S_AA: curl-curl on edge (St / mur)
+        parts_s_aa.append(_triplets(v, v, (element.St * sgn_vv) / mur))
+
+        # TT_VV: scalar stiffness (Sz / mur)
+        parts_tt_vv.append(_triplets(s, s, element.Sz / mur))
+
+        # TT_VA: gradient coupling (G is vector x scalar; transpose to scalar x vector)
+        g_block = (element.G * signs[:, None]).T  # (nums, numv) = (scalar, vector)
+        parts_tt_va.append(_triplets(s, v, g_block / mur))
+
+        # TT_AA: mass on edge (Tt / mur)
+        parts_tt_aa.append(_triplets(v, v, (element.Tt * sgn_vv) / mur))
+
+    S_AA = _add(parts_s_aa, (dofnum_v, dofnum_v))
+    TT_VV = _add(parts_tt_vv, (dofnum_s, dofnum_s))
+    TT_VA = _add(parts_tt_va, (dofnum_s, dofnum_v))
+    TT_AA = _add(parts_tt_aa, (dofnum_v, dofnum_v))
+    return S_AA, TT_VV, TT_VA, TT_AA
+
+
 def _eig_arpack(S_free: np.ndarray, M_free: np.ndarray, nmodes: int,
                 shift: float, eig_tol: float = 0.0):
     """Shift-invert ARPACK for the smallest eigenvalues of S x = l M x.
@@ -271,6 +332,168 @@ def _eig_arpack(S_free: np.ndarray, M_free: np.ndarray, nmodes: int,
     return lam, vectors
 
 
+def _assemble_em_atv_fw_eig_2d(
+    mesh,
+    freq: float,
+    order: int = 1,
+    *,
+    n_modes: Optional[int] = None,
+    shift: Optional[float] = None,
+    solver: str = "auto",
+    eig_tol: float = 0.0,
+    solve: bool = True,
+) -> EMATVEigSystem:
+    """Assemble and solve the 2D A-V domain eigenproblem on a triangular mesh.
+
+    Solves ``S_AA a = lambda M_schur a`` with ``M_schur = TT_AA - TT_AV @
+    inv(TT_VV) @ TT_VA`` where the blocks come from ``element_matrices_2d_mixed``
+    (St, Tt, Sz, G).  PerfectE edges constrain both edge (A) and nodal (V)
+    DoFs.  No waveport analysis in 2D.
+    """
+    if getattr(mesh, "n_faces", 0) == 0:
+        raise ValueError("em_atv_fw_eig requires a 2D triangular mesh")
+
+    order = int(order)
+    freq = float(freq)
+    mesh.build_2d_edge_connectivity()
+
+    k0 = 2.0 * PI * freq / C0
+    kk = k0 * k0
+    dofnum_s = scalar_dof_count(mesh, order)
+    dofnum_v = vector_dof_count(mesh, order)
+    dofnum = dofnum_s + dofnum_v
+
+    # ── PerfectE Dirichlet DoFs on both V and A blocks ──
+    bc_types = _bc_type_map(mesh.boundaries)
+    dirdofs_v = _dirichlet_dofs(mesh, order, bc_types)
+    dirdofs_s = _dirichlet_node_dofs(mesh, order, bc_types)
+
+    # ── Free DoFs ──
+    free_v = np.setdiff1d(np.arange(dofnum_v, dtype=np.int64), dirdofs_v)
+    free_s = np.setdiff1d(np.arange(dofnum_s, dtype=np.int64), dirdofs_s)
+
+    system = EMATVEigSystem(
+        mesh=mesh,
+        freq=freq,
+        order=order,
+        k0=k0,
+        kk=kk,
+        dofnum_s=dofnum_s,
+        dofnum_v=dofnum_v,
+        dofnum=dofnum,
+        S_AA=sp.csr_matrix((dofnum_v, dofnum_v), dtype=complex),
+        TT_VV=sp.csr_matrix((dofnum_s, dofnum_s), dtype=complex),
+        TT_VA=sp.csr_matrix((dofnum_s, dofnum_v), dtype=complex),
+        TT_AA=sp.csr_matrix((dofnum_v, dofnum_v), dtype=complex),
+        dirichlet_s=dirdofs_s,
+        dirichlet_v=dirdofs_v,
+        free_s=free_s,
+        free_v=free_v,
+        n_modes=0,
+        ports=[],
+        wave_ports_num=0,
+    )
+
+    if not solve or free_v.size < 2:
+        return system
+
+    # ── Assemble frequency-independent blocks ──
+    S_AA, TT_VV, TT_VA, TT_AA = _assemble_atv_blocks_2d(
+        mesh, order, dofnum_s, dofnum_v
+    )
+    system.S_AA = S_AA
+    system.TT_VV = TT_VV
+    system.TT_VA = TT_VA
+    system.TT_AA = TT_AA
+
+    # ── Extract free submatrices ──
+    S_free = S_AA[free_v][:, free_v].toarray()
+    TT_VV_free = TT_VV[free_s][:, free_s]
+    TT_VA_free = TT_VA[free_s][:, free_v].toarray()
+    TT_AA_free = TT_AA[free_v][:, free_v].toarray()
+
+    # ── Schur complement: M_schur = TT_AA - TT_AV @ inv(TT_VV) @ TT_VA ──
+    try:
+        lu = scipy.sparse.linalg.splu(TT_VV_free.tocsc())
+    except RuntimeError:
+        return system
+    VV_inv_VA = lu.solve(TT_VA_free)
+    M_schur = TT_AA_free - TT_VA_free.T @ VV_inv_VA
+
+    # ── Generalized eigenproblem: S_free a = lambda M_schur a ──
+    if solver == "arnoldi":
+        solver = "arpack"
+    if solver not in ("dense", "arpack", "auto"):
+        raise ValueError(
+            f"unknown solver {solver!r}; use 'dense', 'arpack' or 'auto'"
+        )
+
+    cand_lam = cand_vec = None
+    if solver in ("arpack", "auto"):
+        if shift is None:
+            shift = -kk  # near the bottom: target lowest kc^2
+        if shift == 0:
+            raise ValueError(
+                "shift must be non-zero for the shift-invert eigen-solver; "
+                f"got shift={shift} (freq={freq} Hz gives kk={kk})"
+            )
+        result = _eig_arpack(S_free, M_schur, int(n_modes or free_v.size),
+                             shift, eig_tol)
+        if result is not None:
+            cand_lam, cand_vec = result
+            system.solver = "arpack"
+        else:
+            system.solver = "dense"
+    else:
+        system.solver = "dense"
+
+    if cand_lam is None:
+        lam, vectors = scipy.linalg.eig(S_free, M_schur)
+        system.solver = "dense"
+    else:
+        lam, vectors = cand_lam, cand_vec
+
+    lam = np.asarray(lam, dtype=complex)
+    vectors = np.asarray(vectors, dtype=complex)
+
+    # Discard non-finite eigenvalues (indefinite Schur complement can produce
+    # inf/nan in singular directions) and static (curl-free) modes at lambda ~ 0.
+    finite = np.isfinite(lam)
+    lam = lam[finite]
+    vectors = vectors[:, finite]
+    if lam.size == 0:
+        return system
+    scale = np.max(np.abs(lam)) if lam.size else 0.0
+    physical = np.real(lam) > _STATIC_TOL * max(scale, np.finfo(float).tiny)
+    lam = lam[physical]
+    vectors = vectors[:, physical]
+
+    # Order by ascending cutoff wavenumber (ascending resonant frequency).
+    order_idx = np.argsort(np.real(lam), kind="stable")
+    lam = lam[order_idx]
+    vectors = vectors[:, order_idx]
+
+    take = lam.size
+    if n_modes is not None and int(n_modes) > 0:
+        take = min(int(n_modes), take)
+    lam = lam[:take]
+    vectors = vectors[:, :take]
+
+    kc = np.sqrt(np.real(lam))
+    f_res = C0 * kc / (2.0 * PI)
+
+    # Map eigenvectors back to global A-DoF numbering (zero on Dirichlet DoFs).
+    full = np.zeros((dofnum_v, take), dtype=complex)
+    full[free_v, :] = vectors
+
+    system.eigenvalues = lam
+    system.cutoff_wavenumbers = kc
+    system.resonant_frequencies = f_res
+    system.eigenvectors = full
+    system.n_modes = take
+    return system
+
+
 def assemble_em_atv_fw_eig(
     mesh,
     freq: float,
@@ -282,12 +505,13 @@ def assemble_em_atv_fw_eig(
     eig_tol: float = 0.0,
     solve: bool = True,
 ) -> EMATVEigSystem:
-    """Assemble and (by default) solve the 3D A-V domain eigenproblem.
+    """Assemble and (by default) solve the A-V domain eigenproblem on a
+    2D triangular or 3D tetrahedral mesh.
 
     Parameters
     ----------
-    mesh : fe.mesh.mesh3d.Mesh3D
-        A 3D tetrahedral mesh (topology already built).
+    mesh : fe.mesh.mesh2d.Mesh2D | fe.mesh.mesh3d.Mesh3D
+        A 2D triangular mesh or a 3D tetrahedral mesh (topology already built).
     freq : float
         Frequency in Hz; ``k0 = 2*pi*f/c0`` sets the default shift.
     order : int
@@ -306,8 +530,15 @@ def assemble_em_atv_fw_eig(
     solve : bool
         When ``False`` only the matrices and DOF bookkeeping are returned.
     """
+    is_2d = getattr(mesh, "n_tetras", 0) == 0 and getattr(mesh, "n_faces", 0) > 0
+    if is_2d:
+        return _assemble_em_atv_fw_eig_2d(
+            mesh, freq, order,
+            n_modes=n_modes, shift=shift, solver=solver,
+            eig_tol=eig_tol, solve=solve,
+        )
     if getattr(mesh, "n_tetras", 0) == 0:
-        raise ValueError("em_atv_fw_eig requires a 3D tetrahedral mesh")
+        raise ValueError("em_atv_fw_eig requires a 2D triangular or 3D tetrahedral mesh")
 
     order = int(order)
     freq = float(freq)
