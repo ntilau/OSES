@@ -190,7 +190,7 @@ def _assemble_atv_blocks(mesh, order: int, dofnum_s: int, dofnum_v: int):
         )
         parts_tt_vv.append((
             s_dofs[sv_rows], s_dofs[sv_cols],
-            tt[np.ix_(sv_rows, sv_cols)],
+            tt[sv_rows, sv_cols],
         ))
 
         # ---- TT_VA: V x A block (all entries; not symmetric) ----
@@ -205,12 +205,12 @@ def _assemble_atv_blocks(mesh, order: int, dofnum_s: int, dofnum_v: int):
         ta_rows, ta_cols = np.nonzero(
             v_dofs[:, None] <= v_dofs[None, :]
         )
+        a_offset = np.arange(n_scalar_tet, n_scalar_tet + n_vector_tet)
+        tt_rows = a_offset[ta_rows]
+        tt_cols = a_offset[ta_cols]
         parts_tt_aa.append((
             v_dofs[ta_rows], v_dofs[ta_cols],
-            tt[np.ix_(
-                np.arange(n_scalar_tet, n_scalar_tet + n_vector_tet)[ta_rows],
-                np.arange(n_scalar_tet, n_scalar_tet + n_vector_tet)[ta_cols],
-            )],
+            tt[tt_rows, tt_cols],
         ))
 
     S_AA = _dense_to_sparse(parts_s_aa, dofnum_v)
@@ -409,7 +409,7 @@ def assemble_em_atv_fw_eig(
 
     # ── Extract free submatrices ──────────────────────────────────────────
     S_free = S_AA[free_v][:, free_v].toarray()
-    TT_VV_free = TT_VV[free_s][:, free_s].toarray()
+    TT_VV_free = TT_VV[free_s][:, free_s]
     TT_VA_free = TT_VA[free_s][:, free_v].toarray()
     TT_AA_free = TT_AA[free_v][:, free_v].toarray()
 
@@ -419,7 +419,7 @@ def assemble_em_atv_fw_eig(
         lu = scipy.sparse.linalg.splu(TT_VV_free.tocsc())
     except RuntimeError:
         return system
-    VV_inv_VA = lu.solve(TT_VA_free.T)  # (n_free_s, n_free_v)
+    VV_inv_VA = lu.solve(TT_VA_free)  # (n_free_s, n_free_v)
     M_schur = TT_AA_free - TT_VA_free.T @ VV_inv_VA  # (n_free_v, n_free_v)
 
     # ── Generalized eigenproblem: S_free a = lambda M_schur a ─────────────
