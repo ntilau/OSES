@@ -237,13 +237,16 @@ def _assemble_atv_blocks_2d(mesh, order: int, dofnum_s: int, dofnum_v: int):
 
     Uses :func:`fe.core.element_matrix.element_matrices_2d_mixed` which provides:
 
-    * ``St`` — curl-curl on H(curl) edge DoFs  -> ``S_AA``
-    * ``Tt`` — mass on H(curl) edge DoFs       -> ``TT_AA``
-    * ``Sz`` — scalar stiffness on H1 DoFs     -> ``TT_VV``
-    * ``G``  — gradient coupling (edge x node)  -> ``TT_VA``
+    * ``St`` — curl-curl on H(curl) edge DoFs      -> ``S_AA``
+    * ``Tt`` — mass on H(curl) edge DoFs           -> ``TT_AA``
+    * ``Sz`` — scalar stiffness on H1 DoFs         -> ``TT_VV``
+    * ``G``  — gradient coupling (edge x node)     -> ``TT_VA``
 
     All blocks are scaled with ``1/mur`` as in the 3D path; edge orientation
-    signs are applied to keep adjacent triangles consistently oriented.
+    signs are applied to keep adjacent triangles consistently oriented.  TT_VA
+    is mass-weighted (G_discrete^T @ Tt) and TT_VV is (G_discrete^T @ Tt @
+    G_discrete) to match the 3D path where TT blocks come from the vector mass
+    T projected through the gradient operator.
     """
     parts_s_aa: List[tuple] = []
     parts_tt_vv: List[tuple] = []
@@ -260,19 +263,33 @@ def _assemble_atv_blocks_2d(mesh, order: int, dofnum_s: int, dofnum_v: int):
 
         signs = _orientation_signs(order, nodes, v)
         sgn_vv = np.outer(signs, signs)
+        t_signed = element.Tt * sgn_vv  # (numv, numv)
+
+        # Discrete gradient (sorted-edge convention): G[e, min_node] = -1,
+        # G[e, max_node] = +1.
+        n_local = s.size
+        g_local = np.zeros((v.size, n_local), dtype=float)
+        for e in range(v.size):
+            a, b = int(mesh.edges[v[e]][0]), int(mesh.edges[v[e]][1])
+            ia = int(np.where(s == a)[0][0])
+            ib = int(np.where(s == b)[0][0])
+            lo, hi = (ia, ib) if a < b else (ib, ia)
+            g_local[e, lo] = -1.0
+            g_local[e, hi] = +1.0
 
         # S_AA: curl-curl on edge (St / mur)
         parts_s_aa.append(_triplets(v, v, (element.St * sgn_vv) / mur))
 
-        # TT_VV: scalar stiffness (Sz / mur)
-        parts_tt_vv.append(_triplets(s, s, element.Sz / mur))
+        # TT_VA: G^T @ Tt / mur  (scalar x vector)
+        tt_va = g_local.T @ t_signed  # (nums, numv)
+        parts_tt_va.append(_triplets(s, v, tt_va / mur))
 
-        # TT_VA: gradient coupling (G is vector x scalar; transpose to scalar x vector)
-        g_block = (element.G * signs[:, None]).T  # (nums, numv) = (scalar, vector)
-        parts_tt_va.append(_triplets(s, v, g_block / mur))
+        # TT_VV: G^T @ Tt @ G / mur  (scalar x scalar)
+        tt_vv = g_local.T @ t_signed @ g_local  # (nums, nums)
+        parts_tt_vv.append(_triplets(s, s, tt_vv / mur))
 
-        # TT_AA: mass on edge (Tt / mur)
-        parts_tt_aa.append(_triplets(v, v, (element.Tt * sgn_vv) / mur))
+        # TT_AA: Tt / mur  (vector x vector)
+        parts_tt_aa.append(_triplets(v, v, t_signed / mur))
 
     S_AA = _add(parts_s_aa, (dofnum_v, dofnum_v))
     TT_VV = _add(parts_tt_vv, (dofnum_s, dofnum_s))
@@ -349,6 +366,10 @@ def _assemble_em_atv_fw_eig_2d(
     inv(TT_VV) @ TT_VA`` where the blocks come from ``element_matrices_2d_mixed``
     (St, Tt, Sz, G).  PerfectE edges constrain both edge (A) and nodal (V)
     DoFs.  No waveport analysis in 2D.
+
+    The TEM mode has ``lambda = kc^2 = 0`` (``f_res = 0 Hz``) and is retained;
+    unlike 3D cavities where lambda ~ 0 modes are gauge artifacts, on a
+    transmission-line cross-section lambda = 0 is the physical TEM mode.
     """
     if getattr(mesh, "n_faces", 0) == 0:
         raise ValueError("em_atv_fw_eig requires a 2D triangular mesh")
@@ -456,17 +477,27 @@ def _assemble_em_atv_fw_eig_2d(
     lam = np.asarray(lam, dtype=complex)
     vectors = np.asarray(vectors, dtype=complex)
 
-    # Discard non-finite eigenvalues (indefinite Schur complement can produce
-    # inf/nan in singular directions) and static (curl-free) modes at lambda ~ 0.
+    # Discard non-finite eigenvalues.  On 2D transmission-line cross-sections
+    # the TEM mode has lambda = kc^2 = 0 (f_res = 0 Hz) and must be kept, so we
+    # do not apply the _STATIC_TOL relative filter -- that filter is for
+    # 3D cavities where lambda ~ 0 modes are gauge/null-space artifacts.
     finite = np.isfinite(lam)
     lam = lam[finite]
     vectors = vectors[:, finite]
     if lam.size == 0:
         return system
-    scale = np.max(np.abs(lam)) if lam.size else 0.0
-    physical = np.real(lam) > _STATIC_TOL * max(scale, np.finfo(float).tiny)
+    # Keep modes with non-negative kc^2.  The TEM mode sits at lambda = 0 but
+    # may come back as a small negative value from numerical noise (the
+    # Schur-complement pencil is singular on gradient fields); allow a small
+    # tolerance.  Large negative spurious eigenvalues from the indefinite
+    # Schur complement are rejected.
+    real_lam = np.real(lam)
+    tol = 1e-3  # absolute tolerance on kc^2; TEM noise is far below this
+    physical = real_lam > -tol
     lam = lam[physical]
     vectors = vectors[:, physical]
+    if lam.size == 0:
+        return system
 
     # Order by ascending cutoff wavenumber (ascending resonant frequency).
     order_idx = np.argsort(np.real(lam), kind="stable")
@@ -479,7 +510,9 @@ def _assemble_em_atv_fw_eig_2d(
     lam = lam[:take]
     vectors = vectors[:, :take]
 
-    kc = np.sqrt(np.real(lam))
+    # Clamp tiny negative kc^2 (numerical noise) to zero: TEM mode -> kc = 0.
+    kc2 = np.maximum(np.real(lam), 0.0)
+    kc = np.sqrt(kc2)
     f_res = C0 * kc / (2.0 * PI)
 
     # Map eigenvectors back to global A-DoF numbering (zero on Dirichlet DoFs).
