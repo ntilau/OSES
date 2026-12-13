@@ -11,6 +11,7 @@ The v0.1 C++ sources are frozen; the modules here are the replacement for them.
 
 from __future__ import annotations
 
+from .em_atv_fw_eig import EMATVEigSystem, assemble_em_atv_fw_eig
 from .em_av_fw import EMAVSystem, assemble_em_av_fw
 from .em_e_fw import (
     FDPort,
@@ -37,6 +38,7 @@ from .em_dv_qs import (
 __all__ = [
     "EMASystem",
     "EMAVSystem",
+    "EMATVEigSystem",
     "FDPort",
     "EMESystem",
     "EMEEigSystem",
@@ -51,6 +53,7 @@ __all__ = [
     "assemble_em_a_qs",
     "assemble_em_a_qs_3d",
     "assemble_em_av_fw",
+    "assemble_em_atv_fw_eig",
     "assemble_em_e_fw",
     "assemble_em_e_fw_dd",
     "assemble_em_e_fw_eig",

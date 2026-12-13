@@ -24,6 +24,7 @@ from .paths import model_path
 #: Formulation → phase that supplies its Python driver.
 FORMULATION_PHASE = {
     "em_av_fw": 12,
+    "em_atv_fw_eig": 7,
     "em_ez_fw": 2,
     "em_e_fw": 6,
     "em_e_fw_eig": 7,
@@ -124,6 +125,8 @@ class RunPlan:
             raise UsageError("em_et_fw requires a 2D .poly model")
         if self.assembly == "em_v_qs" and self.options.freq != 0.0:
             raise UsageError("em_v_qs requires +f 0")
+        if self.assembly == "em_atv_fw_eig" and self.model.dimension != 3:
+            raise UsageError("em_atv_fw_eig requires a 3D .poly model")
 
 
 def load_model(name: str, data: Optional[str | Path] = None) -> ModelInfo:

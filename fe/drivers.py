@@ -32,6 +32,7 @@ from . import api
 from .core.assemblers import (
     EMASystem,
     EMAVSystem,
+    EMATVEigSystem,
     EMTESystem,
     EMESystem,
     EMEEigSystem,
@@ -41,6 +42,7 @@ from .core.assemblers import (
     assemble_em_a_qs,
     assemble_em_a_qs_3d,
     assemble_em_av_fw,
+    assemble_em_atv_fw_eig,
     assemble_em_e_fw,
     assemble_em_e_fw_eig,
     assemble_em_v_qs,
@@ -72,6 +74,7 @@ __all__ = [
     "run_em_av_fw",
     "run_em_e_fw",
     "run_em_e_fw_eig",
+    "run_em_atv_fw_eig",
     "run_em_v_qs",
     "run_em_etz_fw_eig",
     "run_em_et_fw",
@@ -176,7 +179,7 @@ class SolverResult:
     assembly: str
     frequencies: List[float] = field(default_factory=list)
     systems: List[
-        "EMTMSystem | EMTESystem | EMESystem | EMEEigSystem | EMETZEigSystem | EMDVSystem"
+        "EMTMSystem | EMTESystem | EMESystem | EMEEigSystem | EMETZEigSystem | EMATVEigSystem | EMDVSystem"
     ] = field(default_factory=list)
     sparam_files: List[Path] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
@@ -191,6 +194,8 @@ class SolverResult:
             return int(system.wave_ports_num)
         if isinstance(system, EMAVSystem):
             return int(system.wave_ports_num)
+        if isinstance(system, EMATVEigSystem):
+            return int(system.n_modes)
         if isinstance(system, EMTESystem):
             return int(system.n_modes)
         if isinstance(system, EMDVSystem):
@@ -206,6 +211,8 @@ class SolverResult:
             return int(system.dofnum)
         if isinstance(system, EMAVSystem):
             return int(system.dofnum)
+        if isinstance(system, EMATVEigSystem):
+            return int(system.dofnum)
         if isinstance(system, EMTESystem):
             return int(system.dof)
         if isinstance(system, EMEEigSystem):
@@ -215,8 +222,8 @@ class SolverResult:
         return int(system.dof)
 
     @property
-    def eigen_systems(self) -> List[EMETZEigSystem | EMEEigSystem]:
-        return [s for s in self.systems if isinstance(s, (EMETZEigSystem, EMEEigSystem))]
+    def eigen_systems(self) -> List[EMETZEigSystem | EMEEigSystem | EMATVEigSystem]:
+        return [s for s in self.systems if isinstance(s, (EMETZEigSystem, EMEEigSystem, EMATVEigSystem))]
 
     def summary(self) -> str:
         lines = [
@@ -270,6 +277,25 @@ class SolverResult:
                 lines.append(
                     f"  {system.n_modes} mode(s) from {system.free.size} free "
                     f"edge DOFs ({system.dirichlet.size} Dirichlet)"
+                )
+                for index, (lam, kc, fres) in enumerate(
+                    zip(
+                        system.eigenvalues,
+                        system.cutoff_wavenumbers,
+                        system.resonant_frequencies,
+                    ),
+                    start=1,
+                ):
+                    lines.append(
+                        f"    {index}: lambda={lam:.6g} kc={kc:.6g} "
+                        f"f_res={fres / 1e9:.6g}GHz"
+                    )
+                continue
+            if isinstance(system, EMATVEigSystem):
+                lines.append(f"  f = {system.freq:.8g} Hz")
+                lines.append(
+                    f"  {system.n_modes} mode(s) from {len(system.free_v)} free "
+                    f"A DoFs ({len(system.dirichlet_v)} Dirichlet)"
                 )
                 for index, (lam, kc, fres) in enumerate(
                     zip(
@@ -897,6 +923,47 @@ def run_em_e_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
     return result
 
 
+def run_em_atv_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
+    """Driver for 3D A-V domain eigenmodes.
+
+    Solves the generalized eigenproblem ``S_AA a = lambda M_schur a`` obtained
+    by eliminating the scalar (H(grad)) potential from the A-V system, where
+    ``lambda = k0^2`` gives the cavity cutoff wavenumbers ``kc = sqrt(lambda)``
+    and the resonant frequencies ``f_res = c0 * kc / (2*pi)``.  PerfectE
+    boundaries constrain both V and A DoFs; WavePort/LumpedPort boundaries are
+    reduced with the em_av_fw waveport machinery and their DoFs are excluded
+    from the domain eigenproblem.  No Touchstone file is written; the mode
+    table is reported through the result's notes and summary.
+    """
+    options = plan.options
+    result = _new_result(plan)
+
+    t_mesh = time.perf_counter()
+    mesh = _mesh_for_plan(plan)
+    _log_mesh(log, mesh, time.perf_counter() - t_mesh)
+    _prepare_output(plan, mesh)
+
+    for freq in result.frequencies:
+        if log is not None:
+            log.frequency(freq)
+            t_freq = time.perf_counter()
+        t_assemble = time.perf_counter()
+        system = assemble_em_atv_fw_eig(
+            mesh,
+            freq,
+            options.p_ord,
+            n_modes=options.n_modes or None,
+            shift=options.shift or None,
+            solver=options.eig_solver,
+            eig_tol=options.eig_tol,
+        )
+        result.systems.append(system)
+        if log is not None:
+            log.assembly_and_solve(time.perf_counter() - t_assemble)
+            log.frequency_total(time.perf_counter() - t_freq)
+    return result
+
+
 def run_em_a_qs(plan: api.RunPlan, log=None) -> SolverResult:
     """Driver for magnetostatics (nodal P1, ``+cur`` boundary currents).
 
@@ -1222,6 +1289,7 @@ def install() -> None:
     api.DRIVERS.setdefault("em_ez_fw", run_em_ez_fw)
     api.DRIVERS.setdefault("em_e_fw", run_em_e_fw)
     api.DRIVERS.setdefault("em_e_fw_eig", run_em_e_fw_eig)
+    api.DRIVERS.setdefault("em_atv_fw_eig", run_em_atv_fw_eig)
     api.DRIVERS.setdefault("em_etz_fw_eig", run_em_etz_fw_eig)
     api.DRIVERS.setdefault("em_et_fw", run_em_et_fw)
     api.DRIVERS.setdefault("em_v_qs", run_em_v_qs)
