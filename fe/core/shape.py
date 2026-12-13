@@ -417,6 +417,13 @@ def _vector_basis(order: int, l: np.ndarray, dl: np.ndarray,
         Nv[:, 18 + k, 1] = N[:, 1]
         dNv[:, 18 + k] = C[:, 2]
 
+    # Reorder columns so edge levels are contiguous (L0,L1,L2,L3), then faces,
+    # matching face_dof_map at p=4. Order-3 nesting is intentionally broken at
+    # order 4.
+    _p4_perm = (0, 1, 2, 3, 4, 5, 8, 9, 10, 15, 16, 17, 6, 7, 11, 12, 13, 14, 18, 19, 20, 21, 22, 23)
+    Nv = Nv[:, _p4_perm]
+    dNv = dNv[:, _p4_perm]
+
     return Nv, dNv
 
 

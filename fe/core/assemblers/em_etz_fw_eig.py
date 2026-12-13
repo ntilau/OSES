@@ -231,13 +231,17 @@ def _dirichlet_dofs(mesh, order: int, bc_types: Dict[int, str]) -> np.ndarray:
     Edge DOFs at level ``L`` (0-based) use the same numbering as
     ``face_dof_map``'s H(curl) block:
 
-    * level 0: ``edge_id``
-    * level 1: ``n_edges + edge_id``
-    * level 2: ``2*n_edges + 2*n_faces + edge_id``
-    * level 3: ``3*n_edges + 6*n_faces + edge_id``
+    * order <= 3 (interleaved):
+      * level 0: ``edge_id``
+      * level 1: ``n_edges + edge_id``
+      * level 2: ``2*n_edges + 2*n_faces + edge_id``
+      * level 3: ``3*n_edges + 6*n_faces + edge_id``
+    * order 4 (contiguous edge levels, then faces):
+      * level L: ``L*n_edges + edge_id``
 
-    This matches ``face_dof_map``'s ordering where face DOFs are interleaved
-    between edge levels at orders 3 and 4.
+    Order 4's contiguous layout matches the reordered p=4 vector basis in
+    ``shape.py`` and ``face_dof_map``; orders 1-3 keep the historical
+    interleaved layout.
     """
     n_mesh_edges = mesh.n_edges
     n_faces = mesh.n_faces
@@ -247,8 +251,15 @@ def _dirichlet_dofs(mesh, order: int, bc_types: Dict[int, str]) -> np.ndarray:
         if bc_types.get(marker) != "PerfectE":
             continue
         for level in range(order):
-            # Edge DOF at level L: L*n_edges + L*(L-1)*n_faces + edge_id
-            dofs.add(level * n_mesh_edges + level * (level - 1) * n_faces + edge_id)
+            if order == 4:
+                # Edge levels contiguous: L*n_edges + edge_id
+                dofs.add(level * n_mesh_edges + edge_id)
+            else:
+                # Historical interleaved layout:
+                # L*n_edges + L*(L-1)*n_faces + edge_id
+                dofs.add(
+                    level * n_mesh_edges + level * (level - 1) * n_faces + edge_id
+                )
     return np.array(sorted(dofs), dtype=np.int64)
 
 
