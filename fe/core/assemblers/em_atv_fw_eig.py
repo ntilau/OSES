@@ -659,96 +659,15 @@ def assemble_em_atv_fw_eig(
         wave_ports_num=sum(p.n_modes for p in ports),
     )
 
-    if not solve or free_v.size < 2:
-        return system
-
-    # ── Assemble frequency-independent blocks ─────────────────────────────
-    S_AA, TT_VV, TT_VA, TT_AA = _assemble_atv_blocks(
-        mesh, order, dofnum_s, dofnum_v
-    )
-    system.S_AA = S_AA
-    system.TT_VV = TT_VV
-    system.TT_VA = TT_VA
-    system.TT_AA = TT_AA
-
-    # ── Extract free submatrices ──────────────────────────────────────────
-    S_free = S_AA[free_v][:, free_v].toarray()
-    TT_VV_free = TT_VV[free_s][:, free_s]
-    TT_VA_free = TT_VA[free_s][:, free_v].toarray()
-    TT_AA_free = TT_AA[free_v][:, free_v].toarray()
-
-    # ── Schur complement: M_schur = TT_AA - TT_AV @ inv(TT_VV) @ TT_VA ────
-    # TT_AV = TT_VA.T since the projector-weighted mass is symmetric.
-    try:
-        lu = scipy.sparse.linalg.splu(TT_VV_free.tocsc())
-    except RuntimeError:
-        return system
-    VV_inv_VA = lu.solve(TT_VA_free)  # (n_free_s, n_free_v)
-    M_schur = TT_AA_free - TT_VA_free.T @ VV_inv_VA  # (n_free_v, n_free_v)
-
-    # ── Generalized eigenproblem: S_free a = lambda M_schur a ─────────────
-    if solver == "arnoldi":
-        solver = "arpack"
-    if solver not in ("dense", "arpack", "auto"):
+    # 3D: waveguide port cross-section analysis only.  The 3D domain cavity
+    # eigenproblem now lives in em_av_fw_eig; em_atv_fw_eig on 3D computes port
+    # modes and never assembles or solves the domain system.  A 3D model with
+    # no WavePort/LumpedPort boundaries has nothing to do here.
+    if not ports:
         raise ValueError(
-            f"unknown solver {solver!r}; use 'dense', 'arpack' or 'auto'"
+            "em_atv_fw_eig on a 3D mesh requires WavePort/LumpedPort "
+            "boundaries (cross-section port analysis); use "
+            "em_av_fw_eig for 3D domain cavity eigenmodes"
         )
-
-    cand_lam = cand_vec = None
-    if solver in ("arpack", "auto"):
-        if shift is None:
-            shift = -kk  # near the bottom: target lowest kc^2
-        if shift == 0:
-            raise ValueError(
-                "shift must be non-zero for the shift-invert eigen-solver; "
-                f"got shift={shift} (freq={freq} Hz gives kk={kk})"
-            )
-        result = _eig_arpack(S_free, M_schur, int(n_modes or free_v.size),
-                             shift, eig_tol)
-        if result is not None:
-            cand_lam, cand_vec = result
-            system.solver = "arpack"
-        else:
-            system.solver = "dense"
-    else:
-        system.solver = "dense"
-
-    if cand_lam is None:
-        lam, vectors = scipy.linalg.eig(S_free, M_schur)
-        system.solver = "dense"
-    else:
-        lam, vectors = cand_lam, cand_vec
-
-    lam = np.asarray(lam, dtype=complex)
-    vectors = np.asarray(vectors, dtype=complex)
-
-    # Discard static (curl-free) modes at lambda ~ 0, keep physical kc^2 > 0.
-    scale = np.max(np.abs(lam)) if lam.size else 0.0
-    physical = np.real(lam) > _STATIC_TOL * max(scale, np.finfo(float).tiny)
-    lam = lam[physical]
-    vectors = vectors[:, physical]
-
-    # Order by ascending cutoff wavenumber (ascending resonant frequency).
-    order_idx = np.argsort(np.real(lam), kind="stable")
-    lam = lam[order_idx]
-    vectors = vectors[:, order_idx]
-
-    take = lam.size
-    if n_modes is not None and int(n_modes) > 0:
-        take = min(int(n_modes), take)
-    lam = lam[:take]
-    vectors = vectors[:, :take]
-
-    kc = np.sqrt(np.real(lam))
-    f_res = C0 * kc / (2.0 * PI)
-
-    # Map eigenvectors back to global A-DoF numbering (zero on Dirichlet DoFs).
-    full = np.zeros((dofnum_v, take), dtype=complex)
-    full[free_v, :] = vectors
-
-    system.eigenvalues = lam
-    system.cutoff_wavenumbers = kc
-    system.resonant_frequencies = f_res
-    system.eigenvectors = full
-    system.n_modes = take
+    system.solver = "port"
     return system

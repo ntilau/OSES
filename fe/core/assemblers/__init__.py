@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from .em_atv_fw_eig import EMATVEigSystem, assemble_em_atv_fw_eig
 from .em_av_fw import EMAVSystem, assemble_em_av_fw
+from .em_av_fw_eig import EMAVEigSystem, assemble_em_av_fw_eig
 from .em_e_fw import (
     FDPort,
     EMESystem,
@@ -38,6 +39,7 @@ from .em_dv_qs import (
 __all__ = [
     "EMASystem",
     "EMAVSystem",
+    "EMAVEigSystem",
     "EMATVEigSystem",
     "FDPort",
     "EMESystem",
@@ -53,6 +55,7 @@ __all__ = [
     "assemble_em_a_qs",
     "assemble_em_a_qs_3d",
     "assemble_em_av_fw",
+    "assemble_em_av_fw_eig",
     "assemble_em_atv_fw_eig",
     "assemble_em_e_fw",
     "assemble_em_e_fw_dd",

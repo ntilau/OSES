@@ -22,6 +22,7 @@ from typing import Dict, List, Optional, Sequence
 
 ASSEMBLY_TYPES = (
     "em_av_fw",
+    "em_av_fw_eig",
     "em_atv_fw_eig",
     "em_e_fw",
     "em_e_fw_eig",

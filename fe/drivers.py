@@ -30,9 +30,11 @@ from scipy.io import mmwrite
 
 from . import api
 from .constants import C0, PI
+from .core.options import UsageError
 from .core.assemblers import (
     EMASystem,
     EMAVSystem,
+    EMAVEigSystem,
     EMATVEigSystem,
     EMTESystem,
     EMESystem,
@@ -43,6 +45,7 @@ from .core.assemblers import (
     assemble_em_a_qs,
     assemble_em_a_qs_3d,
     assemble_em_av_fw,
+    assemble_em_av_fw_eig,
     assemble_em_atv_fw_eig,
     assemble_em_e_fw,
     assemble_em_e_fw_eig,
@@ -73,6 +76,7 @@ __all__ = [
     "read_touchstone",
     "run_em_a_qs",
     "run_em_av_fw",
+    "run_em_av_fw_eig",
     "run_em_e_fw",
     "run_em_e_fw_eig",
     "run_em_atv_fw_eig",
@@ -180,7 +184,7 @@ class SolverResult:
     assembly: str
     frequencies: List[float] = field(default_factory=list)
     systems: List[
-        "EMTMSystem | EMTESystem | EMESystem | EMEEigSystem | EMETZEigSystem | EMATVEigSystem | EMDVSystem"
+        "EMTMSystem | EMTESystem | EMESystem | EMEEigSystem | EMETZEigSystem | EMATVEigSystem | EMAVEigSystem | EMDVSystem"
     ] = field(default_factory=list)
     sparam_files: List[Path] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
@@ -196,6 +200,8 @@ class SolverResult:
         if isinstance(system, EMAVSystem):
             return int(system.wave_ports_num)
         if isinstance(system, EMATVEigSystem):
+            return int(system.n_modes)
+        if isinstance(system, EMAVEigSystem):
             return int(system.n_modes)
         if isinstance(system, EMTESystem):
             return int(system.n_modes)
@@ -214,6 +220,8 @@ class SolverResult:
             return int(system.dofnum)
         if isinstance(system, EMATVEigSystem):
             return int(system.dofnum)
+        if isinstance(system, EMAVEigSystem):
+            return int(system.dofnum)
         if isinstance(system, EMTESystem):
             return int(system.dof)
         if isinstance(system, EMEEigSystem):
@@ -223,8 +231,8 @@ class SolverResult:
         return int(system.dof)
 
     @property
-    def eigen_systems(self) -> List[EMETZEigSystem | EMEEigSystem | EMATVEigSystem]:
-        return [s for s in self.systems if isinstance(s, (EMETZEigSystem, EMEEigSystem, EMATVEigSystem))]
+    def eigen_systems(self) -> List[EMETZEigSystem | EMEEigSystem | EMATVEigSystem | EMAVEigSystem]:
+        return [s for s in self.systems if isinstance(s, (EMETZEigSystem, EMEEigSystem, EMATVEigSystem, EMAVEigSystem))]
 
     def summary(self) -> str:
         lines = [
@@ -278,6 +286,25 @@ class SolverResult:
                 lines.append(
                     f"  {system.n_modes} mode(s) from {system.free.size} free "
                     f"edge DOFs ({system.dirichlet.size} Dirichlet)"
+                )
+                for index, (lam, kc, fres) in enumerate(
+                    zip(
+                        system.eigenvalues,
+                        system.cutoff_wavenumbers,
+                        system.resonant_frequencies,
+                    ),
+                    start=1,
+                ):
+                    lines.append(
+                        f"    {index}: lambda={lam:.6g} kc={kc:.6g} "
+                        f"f_res={fres / 1e9:.6g}GHz"
+                    )
+                continue
+            if isinstance(system, EMAVEigSystem):
+                lines.append(f"  f = {system.freq:.8g} Hz")
+                lines.append(
+                    f"  {system.n_modes} mode(s) from {len(system.free_v)} free "
+                    f"A DoFs ({len(system.dirichlet_v)} Dirichlet)"
                 )
                 for index, (lam, kc, fres) in enumerate(
                     zip(
@@ -924,6 +951,49 @@ def run_em_e_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
     return result
 
 
+def run_em_av_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
+    """Driver for 3D domain eigenmodes using the A-V formulation.
+
+    Solves the generalized eigenproblem ``S_AA a = lambda M_schur a`` on a
+    tetrahedral cavity with PerfectE (n x E = 0) boundary conditions, where
+    ``S_AA`` is the curl-curl stiffness on the vector (A) DoFs and
+    ``M_schur = TT_AA - TT_AV @ inv(TT_VV) @ TT_VA`` is the Schur complement
+    of the projector-weighted mass matrix on the combined [V, A] DoFs.  The
+    eigenvalues give the cavity cutoff wavenumbers kc = sqrt(lambda) and the
+    resonant frequencies ``f_res = c0 * kc / (2*pi)``.  No Touchstone file is
+    written; the mode table is reported through the result's notes and summary.
+
+    3D only: raises ``UsageError`` for non-3D models.
+    """
+    options = plan.options
+    result = _new_result(plan)
+
+    t_mesh = time.perf_counter()
+    mesh = _mesh_for_plan(plan)
+    _log_mesh(log, mesh, time.perf_counter() - t_mesh)
+    _prepare_output(plan, mesh)
+
+    for freq in result.frequencies:
+        if log is not None:
+            log.frequency(freq)
+            t_freq = time.perf_counter()
+        t_assemble = time.perf_counter()
+        system = assemble_em_av_fw_eig(
+            mesh,
+            freq,
+            options.p_ord,
+            n_modes=options.n_modes or None,
+            shift=options.shift or None,
+            solver=options.eig_solver,
+            eig_tol=options.eig_tol,
+        )
+        result.systems.append(system)
+        if log is not None:
+            log.assembly_and_solve(time.perf_counter() - t_assemble)
+            log.frequency_total(time.perf_counter() - t_freq)
+    return result
+
+
 def run_em_atv_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
     """Driver for A-V eigenmodes with 2D/3D dimensional dispatch.
 
@@ -973,7 +1043,8 @@ def run_em_atv_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
                 log.frequency_total(time.perf_counter() - t_freq)
         return result
 
-    # ── 3D: original behavior, with or without waveports ──
+    # ── 3D: waveguide port cross-section analysis only ──
+    # (3D domain cavity eigenmodes now live in run_em_av_fw_eig / em_av_fw_eig.)
     t_mesh = time.perf_counter()
     mesh = _mesh_for_plan(plan)
     _log_mesh(log, mesh, time.perf_counter() - t_mesh)
@@ -982,6 +1053,12 @@ def run_em_atv_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
     has_waveports = any(
         bc.type in ("WavePort", "LumpedPort") for bc in mesh.boundaries
     )
+    if not has_waveports:
+        raise UsageError(
+            "em_atv_fw_eig on a 3D model requires WavePort/LumpedPort "
+            "boundaries (cross-section port analysis); use "
+            "+formula em_av_fw_eig for 3D domain cavity eigenmodes"
+        )
 
     for freq in result.frequencies:
         if log is not None:
@@ -989,63 +1066,47 @@ def run_em_atv_fw_eig(plan: api.RunPlan, log=None) -> SolverResult:
             t_freq = time.perf_counter()
         t_assemble = time.perf_counter()
 
-        if has_waveports:
-            # Waveguide port eigenmode analysis: compute port modes via the
-            # em_av_fw A-V port machinery and report them; no domain solve.
-            system = assemble_em_atv_fw_eig(
-                mesh,
-                freq,
-                options.p_ord,
-                n_modes=options.n_modes or None,
-                shift=options.shift or None,
-                solver=options.eig_solver,
-                eig_tol=options.eig_tol,
-                solve=False,
-            )
-            system.solver = "port"
-            result.systems.append(system)
-            kk = (2.0 * PI * freq / C0) ** 2
-            for port in system.ports:
-                tag = f"{port.name} (label={port.label})"
-                for m in range(port.n_modes):
-                    b = port.mode_beta[m]
-                    # AVPort.mode_beta = gamma = sqrt(kc^2 - k0^2):
-                    #   |imag| > |real|  => propagating (k0 > kc, beta_phys = |imag|)
-                    #   |real| > |imag|  => evanescent  (k0 < kc, alpha = |real|)
-                    if abs(b.imag) > abs(b.real):
-                        beta_phys = abs(b.imag)
-                        alpha = abs(b.real)
-                        propagating = True
-                    else:
-                        beta_phys = abs(b.real)
-                        alpha = abs(b.imag)
-                        propagating = False
-                    kc2 = kk + b * b
-                    kc = float(np.sqrt(np.real(kc2))) if np.real(kc2) >= 0 else 0.0
-                    fc = C0 * kc / (2.0 * PI)
-                    flag = " p" if propagating else ""
-                    result.notes.append(
-                        f"{tag}: m{m} beta={beta_phys:.6g} alpha={alpha:.6g} "
-                        f"kc={kc:.6g} fc={fc / 1e9:.6f}GHz{flag}"
-                    )
-            if log is not None:
-                log.assembly_and_solve(time.perf_counter() - t_assemble)
-                log.frequency_total(time.perf_counter() - t_freq)
-        else:
-            # Domain eigenmodes (the original em_atv_fw_eig behavior).
-            system = assemble_em_atv_fw_eig(
-                mesh,
-                freq,
-                options.p_ord,
-                n_modes=options.n_modes or None,
-                shift=options.shift or None,
-                solver=options.eig_solver,
-                eig_tol=options.eig_tol,
-            )
-            result.systems.append(system)
-            if log is not None:
-                log.assembly_and_solve(time.perf_counter() - t_assemble)
-                log.frequency_total(time.perf_counter() - t_freq)
+        # Waveguide port eigenmode analysis: compute port modes via the
+        # em_av_fw A-V port machinery and report them; no domain solve.
+        system = assemble_em_atv_fw_eig(
+            mesh,
+            freq,
+            options.p_ord,
+            n_modes=options.n_modes or None,
+            shift=options.shift or None,
+            solver=options.eig_solver,
+            eig_tol=options.eig_tol,
+            solve=False,
+        )
+        system.solver = "port"
+        result.systems.append(system)
+        kk = (2.0 * PI * freq / C0) ** 2
+        for port in system.ports:
+            tag = f"{port.name} (label={port.label})"
+            for m in range(port.n_modes):
+                b = port.mode_beta[m]
+                # AVPort.mode_beta = gamma = sqrt(kc^2 - k0^2):
+                #   |imag| > |real|  => propagating (k0 > kc, beta_phys = |imag|)
+                #   |real| > |imag|  => evanescent  (k0 < kc, alpha = |real|)
+                if abs(b.imag) > abs(b.real):
+                    beta_phys = abs(b.imag)
+                    alpha = abs(b.real)
+                    propagating = True
+                else:
+                    beta_phys = abs(b.real)
+                    alpha = abs(b.imag)
+                    propagating = False
+                kc2 = kk + b * b
+                kc = float(np.sqrt(np.real(kc2))) if np.real(kc2) >= 0 else 0.0
+                fc = C0 * kc / (2.0 * PI)
+                flag = " p" if propagating else ""
+                result.notes.append(
+                    f"{tag}: m{m} beta={beta_phys:.6g} alpha={alpha:.6g} "
+                    f"kc={kc:.6g} fc={fc / 1e9:.6f}GHz{flag}"
+                )
+        if log is not None:
+            log.assembly_and_solve(time.perf_counter() - t_assemble)
+            log.frequency_total(time.perf_counter() - t_freq)
     return result
 
 
@@ -1371,6 +1432,7 @@ def install() -> None:
     """Register the available drivers in :data:`fe.api.DRIVERS`."""
     api.DRIVERS.setdefault("em_a_qs", run_em_a_qs)
     api.DRIVERS.setdefault("em_av_fw", run_em_av_fw)
+    api.DRIVERS.setdefault("em_av_fw_eig", run_em_av_fw_eig)
     api.DRIVERS.setdefault("em_ez_fw", run_em_ez_fw)
     api.DRIVERS.setdefault("em_e_fw", run_em_e_fw)
     api.DRIVERS.setdefault("em_e_fw_eig", run_em_e_fw_eig)
