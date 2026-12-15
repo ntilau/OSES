@@ -1,0 +1,54 @@
+#Formula EM_ATV_FW_EIG
+#
+# Microstrip cross-section with top wall as ConstE=0 instead of PerfectE.
+# Tests that ConstE DoFs are collected and removed from the free set.
+
+10 2 1 1
+1 -2e-3   0         0 1
+2  2e-3   0         0 1
+3 -2e-3   0.5e-3    0 1
+4  2e-3   0.5e-3    0 1
+5 -2e-3   2e-3      0 1
+6  2e-3   2e-3      0 1
+7 -0.25e-3 0.5e-3   0 2
+8  0.25e-3 0.5e-3   0 2
+9 -0.25e-3 0.535e-3 0 2
+10  0.25e-3 0.535e-3 0 2
+
+# SEGMENTS: num_segments  num_markers
+# idx  v1  v2  marker
+12 1
+1 1 2 1       # ground plane
+2 2 4 99      # right wall
+3 4 6 3       # top wall -> ConstE (label 3)
+4 6 5 99      # left wall (top)
+5 5 3 99      # left wall (bottom)
+6 3 1 99      # bottom wall
+7 3 7 0       # substrate left edge (material barrier at y=h, not PEC)
+8 7 8 2       # trace bottom
+9 8 10 2      # trace right edge
+10 10 9 2     # trace top
+11 9 7 2      # trace left edge
+12 8 4 0       # substrate right edge (material barrier at y=h, not PEC)
+
+# HOLES: num_holes
+# idx  x  y
+1
+1 0 0.5175e-3   # slot in the copper trace (PEC strip)
+
+# REGIONS: num_regions
+# idx  x  y  label  max_area
+3
+1 0 0.25e-3 1 1e-8    # substrate
+2 0 1.25e-3 2 1e-8   # air
+3 0 0.5175e-3 3 1e-8 # copper trace
+
+#Regions 3
+SUBSTRATE 4.4 1 0 0 FR4
+AIR 1 1 0 0 air
+COPPER 1 1 0 0 PEC
+#Boundaries 4
+GND 1 PerfectE
+WALLS 99 PerfectE
+TOPMALL 3 ConstE
+TRACE 2 PerfectE

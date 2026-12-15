@@ -344,12 +344,20 @@ def _vector_basis(order: int, l: np.ndarray, dl: np.ndarray,
         return Nv, dNv * curl_factor
 
     # Quadratic edge bubbles (Shape.cpp:744-746).
-    Nv[:, 3] = 4.0 * (l1[:, None] * g2 + l2[:, None] * g1)
-    Nv[:, 4] = 4.0 * (l0[:, None] * g2 + l2[:, None] * g0)
-    Nv[:, 5] = 4.0 * (l0[:, None] * g1 + l1[:, None] * g0)
+    # The original formulas 4*(l_i*g_j + l_j*g_i) = 4*grad(l_i*l_j) are
+    # gradient fields (zero curl), which leaves element.St with zero columns
+    # for edge-bubble DoFs at p=2.  Replace with proper H(curl) edge bubbles
+    # l_i*l_j*tangent that vanish at endpoints and have non-zero curl.
+    Nv[:, 3] = 4.0 * l1[:, None] * l2[:, None] * (g2 - g1)   # edge (n1,n2)
+    Nv[:, 4] = 4.0 * l0[:, None] * l2[:, None] * g2          # edge (n0,n2)
+    Nv[:, 5] = 4.0 * l0[:, None] * l1[:, None] * g1          # edge (n0,n1)
     # Quadratic face bubbles (Shape.cpp:747-748).
     Nv[:, 6] = (l0 * l1)[:, None] * g2 - (l0 * l2)[:, None] * g1
     Nv[:, 7] = (l0 * l1)[:, None] * g2 - (l1 * l2)[:, None] * g0
+    # Curls: edge (n1,n2) -> 4*(l1+l2), edge (n0,n2) -> -4*l2, edge (n0,n1) -> 4*l1
+    dNv[:, 3] = 4.0 * (l0 + l1 + l2 - l0)  # = 4*(l1 + l2) = 4*(1 - l0)
+    dNv[:, 4] = -4.0 * l2
+    dNv[:, 5] = 4.0 * l1
     dNv[:, 6] = 2.0 * l0 - l1 - l2
     dNv[:, 7] = l0 + l2 - 2.0 * l1
 

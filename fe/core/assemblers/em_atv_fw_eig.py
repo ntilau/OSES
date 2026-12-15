@@ -12,21 +12,13 @@ modes have ``lambda > 0`` (kc^2 > 0); ``lambda ~ 0`` modes are the
 curl-free/gauge null space and are filtered out.  Resonant frequencies are
 ``f_res = c0 * sqrt(lambda) / (2*pi)``.
 
-Works on 2D triangular meshes and 3D tetrahedral meshes.  On 2D the element
-matrices come from :func:`fe.core.element_matrix.element_matrices_2d_mixed`
-(St, Tt, Sz, G) and PerfectE edges constrain both edge (A) and nodal (V) DoFs.
-On 3D the element matrices come from :func:`fe.core.element_matrix.element_matrices_3d`
-and PerfectE faces constrain both face (A) and nodal (V) DoFs.
+Works on 2D triangular meshes.  On 2D the element matrices come from
+:func:`fe.core.element_matrix.element_matrices_2d_mixed` (St, Tt, Sz, G) and
+PerfectE edges constrain both edge (A) and nodal (V) DoFs.  No waveport
+analysis is performed on 2D.
 
-WavePort/LumpedPort boundaries are recognized on 3D: their port modes are
-computed with :func:`fe.core.assemblers.em_av_fw._port_modes_av` (reusing the
-em_av_fw waveport machinery) and their A/V DoFs are excluded from the domain
-eigenproblem.  No waveport analysis is performed on 2D.
-
-Only order-1 elements are assembled (one nodal scalar DoF per vertex, one
-edge DoF per mesh edge).  The generalized eigensolve is dense
-(``scipy.linalg.eig``) for deterministic results; ``solver="arpack"`` requests
-shift-invert ARPACK with a dense fallback.
+The generalized eigensolve is dense (``scipy.linalg.eig``) for deterministic
+results; ``solver="arpack"`` requests shift-invert ARPACK with a dense fallback.
 """
 
 from __future__ import annotations
@@ -119,6 +111,10 @@ class EMATVEigSystem:
     #: Port modes computed for each WavePort/LumpedPort boundary (em_av_fw).
     ports: List[object] = field(default_factory=list)
     wave_ports_num: int = 0
+    #: Constrained scalar DoFs from ConstE boundaries (Dirichlet for V).
+    constE_dirdofs_s: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
+    #: Constrained vector DoFs from ConstE boundaries (Dirichlet for A).
+    constE_dirdofs_v: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
 
     @property
     def n_modes_computed(self) -> int:
@@ -243,10 +239,17 @@ def _assemble_atv_blocks_2d(mesh, order: int, dofnum_s: int, dofnum_v: int):
     * ``G``  — gradient coupling (edge x node)     -> ``TT_VA``
 
     All blocks are scaled with ``1/mur`` as in the 3D path; edge orientation
-    signs are applied to keep adjacent triangles consistently oriented.  TT_VA
-    is mass-weighted (G_discrete^T @ Tt) and TT_VV is (G_discrete^T @ Tt @
-    G_discrete) to match the 3D path where TT blocks come from the vector mass
-    T projected through the gradient operator.
+    signs are applied to keep adjacent triangles consistently oriented.
+
+    TT_VV is taken directly from ``element.Sz`` (the H1 scalar stiffness),
+    which equals ``Gᵀ Tt G`` at order 1 and stays well-conditioned at higher
+    orders where the topological (endpoint-difference) gradient has zero rows
+    for edge-midpoint scalar DoFs.
+
+    TT_VA uses the topological gradient ``G_discrete`` (endpoint differences
+    for level-0 edges → nodes) augmented with ``element.G`` couplings for
+    edge-bubble and face vector DoFs at orders >= 2.  The result is
+    mass-weighted: ``TT_VA = G_discreteᵀ @ Tt``.
     """
     parts_s_aa: List[tuple] = []
     parts_tt_vv: List[tuple] = []
@@ -265,27 +268,43 @@ def _assemble_atv_blocks_2d(mesh, order: int, dofnum_s: int, dofnum_v: int):
         sgn_vv = np.outer(signs, signs)
         t_signed = element.Tt * sgn_vv  # (numv, numv)
 
-        # Discrete gradient (sorted-edge convention): G[e, min_node] = -1,
-        # G[e, max_node] = +1.
+        # Discrete gradient: topological endpoint differences for level-0
+        # edges (global DoF number < mesh.n_edges), augmented with
+        # element.G couplings for edge-bubble and face vector DoFs at orders
+        # >= 2.  This keeps TT_VA = Gᵀ Tt mass-weighted while giving
+        # non-zero gradient rows for edge-midpoint scalar DoFs at p>=2.
         n_local = s.size
         g_local = np.zeros((v.size, n_local), dtype=float)
         for e in range(v.size):
-            a, b = int(mesh.edges[v[e]][0]), int(mesh.edges[v[e]][1])
-            ia = int(np.where(s == a)[0][0])
-            ib = int(np.where(s == b)[0][0])
-            lo, hi = (ia, ib) if a < b else (ib, ia)
-            g_local[e, lo] = -1.0
-            g_local[e, hi] = +1.0
+            edge_id = int(v[e])
+            if edge_id < mesh.n_edges:
+                # Level-0 edge: endpoint difference (topological gradient)
+                a, b = int(mesh.edges[edge_id][0]), int(mesh.edges[edge_id][1])
+                ia = int(np.where(s == a)[0][0])
+                ib = int(np.where(s == b)[0][0])
+                lo, hi = (ia, ib) if a < b else (ib, ia)
+                g_local[e, lo] = -1.0
+                g_local[e, hi] = +1.0
+            else:
+                # Edge bubble / face DoF at order >= 2: use the finite-element
+                # gradient coupling ∫ N_v · ∇φ_s dA from element_matrices_2d_mixed.
+                # element.G is complex-valued; take its real part (it is real
+                # for the mixed H(curl)/H1 element).
+                g_local[e, :] = np.real_if_close(element.G[e, :])
 
         # S_AA: curl-curl on edge (St / mur)
         parts_s_aa.append(_triplets(v, v, (element.St * sgn_vv) / mur))
 
-        # TT_VA: G^T @ Tt / mur  (scalar x vector)
+        # TT_VA: Gᵀ @ Tt / mur  (scalar x vector), mass-weighted
         tt_va = g_local.T @ t_signed  # (nums, numv)
         parts_tt_va.append(_triplets(s, v, tt_va / mur))
 
-        # TT_VV: G^T @ Tt @ G / mur  (scalar x scalar)
-        tt_vv = g_local.T @ t_signed @ g_local  # (nums, nums)
+        # TT_VV: G_localᵀ Tt G_local / mur  (scalar x scalar)
+        # Equals element.Sz at order 1 (where G_local is the topological
+        # gradient).  Using G_localᵀ Tt G_local at all orders keeps the block
+        # matrix [TT_VV TT_VA; TT_VAᵀ TT_AA] = [G_localᵀ; I] Tt [G_local, I]
+        # PSD, so M_schur = TT_AA - TT_VAᵀ inv(TT_VV) TT_VA stays PSD.
+        tt_vv = g_local.T @ t_signed @ g_local
         parts_tt_vv.append(_triplets(s, s, tt_vv / mur))
 
         # TT_AA: Tt / mur  (vector x vector)
@@ -296,6 +315,65 @@ def _assemble_atv_blocks_2d(mesh, order: int, dofnum_s: int, dofnum_v: int):
     TT_VA = _add(parts_tt_va, (dofnum_s, dofnum_v))
     TT_AA = _add(parts_tt_aa, (dofnum_v, dofnum_v))
     return S_AA, TT_VV, TT_VA, TT_AA
+
+
+def _collect_constE_2d(mesh, order: int, bc_types: dict) -> tuple:
+    """Collect ConstE boundary information for a 2D mesh.
+
+    For ``constE=0`` the electric field tangent to the boundary is zero, so both
+    the scalar (V) and vector (A) DoFs on ConstE edges are Dirichlet with value 0
+    and are simply removed from the free set.
+
+    Returns ``(dirdofs_s, dirdofs_v)``:
+
+    * ``dirdofs_s`` — scalar DoFs on ConstE edges (nodes + edge-interior levels)
+    * ``dirdofs_v`` — vector DoFs on ConstE edges (all edge levels)
+    """
+    scalar_parts: List[np.ndarray] = []
+    vector_parts: List[np.ndarray] = []
+
+    n_mesh_edges = mesh.n_edges
+    n_nodes = mesh.n_nodes
+
+    for edge_id in range(n_mesh_edges):
+        marker = int(mesh.edge_labels[edge_id])
+        if bc_types.get(marker) != "ConstE":
+            continue
+        a, b = int(mesh.edges[edge_id][0]), int(mesh.edges[edge_id][1])
+
+        # Scalar node DoFs on this edge.
+        scalar_parts.append(np.array([a, b], dtype=np.int64))
+
+        # Scalar edge-interior DoFs (levels 0 .. order-2).
+        for level in range(order - 1):
+            scalar_parts.append(np.array([n_nodes + level * n_mesh_edges + edge_id],
+                                          dtype=np.int64))
+
+        # Vector edge DoFs (all levels).
+        for level in range(order):
+            if order == 4:
+                vector_parts.append(
+                    np.array([level * n_mesh_edges + edge_id], dtype=np.int64)
+                )
+            else:
+                # Historical interleaved layout:
+                # L*n_edges + L*(L-1)*n_faces + edge_id
+                vector_parts.append(
+                    np.array(
+                        [level * n_mesh_edges + level * (level - 1) * mesh.n_faces + edge_id],
+                        dtype=np.int64,
+                    )
+                )
+
+    if scalar_parts:
+        dirdofs_s = np.unique(np.concatenate(scalar_parts))
+    else:
+        dirdofs_s = np.zeros(0, dtype=np.int64)
+    if vector_parts:
+        dirdofs_v = np.unique(np.concatenate(vector_parts))
+    else:
+        dirdofs_v = np.zeros(0, dtype=np.int64)
+    return dirdofs_s, dirdofs_v
 
 
 def _eig_arpack(S_free: np.ndarray, M_free: np.ndarray, nmodes: int,
@@ -389,6 +467,13 @@ def _assemble_em_atv_fw_eig_2d(
     dirdofs_v = _dirichlet_dofs(mesh, order, bc_types)
     dirdofs_s = _dirichlet_node_dofs(mesh, order, bc_types)
 
+    # ── ConstE Dirichlet DoFs (constE=0 → V=0, A=0 on ConstE edges) ──
+    constE_dirdofs_s, constE_dirdofs_v = _collect_constE_2d(mesh, order, bc_types)
+    if constE_dirdofs_s.size:
+        dirdofs_s = np.unique(np.concatenate([dirdofs_s, constE_dirdofs_s]))
+    if constE_dirdofs_v.size:
+        dirdofs_v = np.unique(np.concatenate([dirdofs_v, constE_dirdofs_v]))
+
     # ── Free DoFs ──
     free_v = np.setdiff1d(np.arange(dofnum_v, dtype=np.int64), dirdofs_v)
     free_s = np.setdiff1d(np.arange(dofnum_s, dtype=np.int64), dirdofs_s)
@@ -410,6 +495,8 @@ def _assemble_em_atv_fw_eig_2d(
         dirichlet_v=dirdofs_v,
         free_s=free_s,
         free_v=free_v,
+        constE_dirdofs_s=constE_dirdofs_s,
+        constE_dirdofs_v=constE_dirdofs_v,
         n_modes=0,
         ports=[],
         wave_ports_num=0,
