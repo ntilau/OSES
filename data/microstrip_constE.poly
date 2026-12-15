@@ -1,6 +1,6 @@
 #Formula EM_ATV_FW_EIG
 #
-# Microstrip cross-section with top wall as ConstE=0 instead of PerfectE.
+# Microstrip cross-section with top and side walls as ConstE=0.
 # Tests that ConstE DoFs are collected and removed from the free set.
 
 10 2 1 1
@@ -19,11 +19,11 @@
 # idx  v1  v2  marker
 12 1
 1 1 2 1       # ground plane
-2 2 4 99      # right wall
-3 4 6 3       # top wall -> ConstE (label 3)
-4 6 5 99      # left wall (top)
-5 5 3 99      # left wall (bottom)
-6 3 1 99      # bottom wall
+2 2 4 3       # right wall -> ConstE
+3 4 6 3       # top wall -> ConstE
+4 6 5 3       # left wall (top) -> ConstE
+5 5 3 3       # left wall (bottom) -> ConstE
+6 3 1 3       # bottom wall -> ConstE
 7 3 7 0       # substrate left edge (material barrier at y=h, not PEC)
 8 7 8 2       # trace bottom
 9 8 10 2      # trace right edge
@@ -47,8 +47,7 @@
 SUBSTRATE 4.4 1 0 0 FR4
 AIR 1 1 0 0 air
 COPPER 1 1 0 0 PEC
-#Boundaries 4
+#Boundaries 3
 GND 1 PerfectE
-WALLS 99 PerfectE
-TOPMALL 3 ConstE
+WALLS 3 ConstE
 TRACE 2 PerfectE
