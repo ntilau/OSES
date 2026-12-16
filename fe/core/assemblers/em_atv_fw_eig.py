@@ -241,15 +241,14 @@ def _assemble_atv_blocks_2d(mesh, order: int, dofnum_s: int, dofnum_v: int):
     All blocks are scaled with ``1/mur`` as in the 3D path; edge orientation
     signs are applied to keep adjacent triangles consistently oriented.
 
-    TT_VV is taken directly from ``element.Sz`` (the H1 scalar stiffness),
-    which equals ``Gᵀ Tt G`` at order 1 and stays well-conditioned at higher
-    orders where the topological (endpoint-difference) gradient has zero rows
-    for edge-midpoint scalar DoFs.
+    TT_VV = G_topᵀ Tt G_top where G_top is the *topological* gradient:
+    endpoint differences for level-0 edges → nodes only.  Edge-bubble and
+    face vector DoFs at orders >= 2 have zero gradient rows (they are not
+    gradient fields), so G_top is left zero on them.  This keeps TT_VV = G_topᵀ
+    Tt G_top PSD and M_schur = TT_AA - TT_VAᵀ inv(TT_VV) TT_VA well-defined,
+    matching the ETZ formulation exactly.
 
-    TT_VA uses the topological gradient ``G_discrete`` (endpoint differences
-    for level-0 edges → nodes) augmented with ``element.G`` couplings for
-    edge-bubble and face vector DoFs at orders >= 2.  The result is
-    mass-weighted: ``TT_VA = G_discreteᵀ @ Tt``.
+    TT_VA = G_topᵀ Tt / mur (scalar x vector), mass-weighted.
     """
     parts_s_aa: List[tuple] = []
     parts_tt_vv: List[tuple] = []
@@ -268,11 +267,10 @@ def _assemble_atv_blocks_2d(mesh, order: int, dofnum_s: int, dofnum_v: int):
         sgn_vv = np.outer(signs, signs)
         t_signed = element.Tt * sgn_vv  # (numv, numv)
 
-        # Discrete gradient: topological endpoint differences for level-0
-        # edges (global DoF number < mesh.n_edges), augmented with
-        # element.G couplings for edge-bubble and face vector DoFs at orders
-        # >= 2.  This keeps TT_VA = Gᵀ Tt mass-weighted while giving
-        # non-zero gradient rows for edge-midpoint scalar DoFs at p>=2.
+        # Topological gradient: endpoint differences for level-0 edges only
+        # (global DoF number < mesh.n_edges).  Edge-bubble and face vector
+        # DoFs at orders >= 2 have zero gradient rows — they are not gradient
+        # fields, so G_top stays zero on them.
         n_local = s.size
         g_local = np.zeros((v.size, n_local), dtype=float)
         for e in range(v.size):
@@ -285,12 +283,6 @@ def _assemble_atv_blocks_2d(mesh, order: int, dofnum_s: int, dofnum_v: int):
                 lo, hi = (ia, ib) if a < b else (ib, ia)
                 g_local[e, lo] = -1.0
                 g_local[e, hi] = +1.0
-            else:
-                # Edge bubble / face DoF at order >= 2: use the finite-element
-                # gradient coupling ∫ N_v · ∇φ_s dA from element_matrices_2d_mixed.
-                # element.G is complex-valued; take its real part (it is real
-                # for the mixed H(curl)/H1 element).
-                g_local[e, :] = np.real_if_close(element.G[e, :])
 
         # S_AA: curl-curl on edge (St / mur)
         parts_s_aa.append(_triplets(v, v, (element.St * sgn_vv) / mur))
@@ -442,8 +434,15 @@ def _assemble_em_atv_fw_eig_2d(
 
     Solves ``S_AA a = lambda M_schur a`` with ``M_schur = TT_AA - TT_AV @
     inv(TT_VV) @ TT_VA`` where the blocks come from ``element_matrices_2d_mixed``
-    (St, Tt, Sz, G).  PerfectE edges constrain both edge (A) and nodal (V)
-    DoFs.  No waveport analysis in 2D.
+    (St, Tt, Sz, G).  TT_VV = G_topᵀ Tt G_top uses the topological gradient
+    (level-0 edge endpoint differences → nodes only) rather than ``element.Sz``
+    or ``element.G``, keeping M_schur PSD and matching the ETZ formulation
+    exactly at all polynomial orders.  PerfectE edges constrain both edge (A)
+    and nodal (V) DoFs; at order >= 2 edge-interior (midpoint) scalar DoFs are
+    also constrained since G_top has zero columns on them.  ConstE boundaries
+    are treated as natural (free) DoFs, matching the ETZ formulation where
+    ``_dirichlet_dofs`` / ``_dirichlet_node_dofs`` only constrain PerfectE
+    edges.  No waveport analysis in 2D.
 
     The TEM mode has ``lambda = kc^2 = 0`` (``f_res = 0 Hz``) and is retained;
     unlike 3D cavities where lambda ~ 0 modes are gauge artifacts, on a
@@ -467,12 +466,18 @@ def _assemble_em_atv_fw_eig_2d(
     dirdofs_v = _dirichlet_dofs(mesh, order, bc_types)
     dirdofs_s = _dirichlet_node_dofs(mesh, order, bc_types)
 
-    # ── ConstE Dirichlet DoFs (constE=0 → V=0, A=0 on ConstE edges) ──
-    constE_dirdofs_s, constE_dirdofs_v = _collect_constE_2d(mesh, order, bc_types)
-    if constE_dirdofs_s.size:
-        dirdofs_s = np.unique(np.concatenate([dirdofs_s, constE_dirdofs_s]))
-    if constE_dirdofs_v.size:
-        dirdofs_v = np.unique(np.concatenate([dirdofs_v, constE_dirdofs_v]))
+    # ── Edge-interior (midpoint) scalar DoFs ──
+    # At order >= 2 the topological gradient has zero columns for edge-interior
+    # scalar DoFs (they are not endpoints of any level-0 edge), so TT_VV_free
+    # would be singular unless they are constrained as Dirichlet.
+    if order >= 2:
+        n_nodes = mesh.n_nodes
+        n_mesh_edges = mesh.n_edges
+        for level in range(order - 1):
+            edge_interior = n_nodes + level * n_mesh_edges + np.arange(
+                n_mesh_edges, dtype=np.int64
+            )
+            dirdofs_s = np.unique(np.concatenate([dirdofs_s, edge_interior]))
 
     # ── Free DoFs ──
     free_v = np.setdiff1d(np.arange(dofnum_v, dtype=np.int64), dirdofs_v)
@@ -495,8 +500,6 @@ def _assemble_em_atv_fw_eig_2d(
         dirichlet_v=dirdofs_v,
         free_s=free_s,
         free_v=free_v,
-        constE_dirdofs_s=constE_dirdofs_s,
-        constE_dirdofs_v=constE_dirdofs_v,
         n_modes=0,
         ports=[],
         wave_ports_num=0,
