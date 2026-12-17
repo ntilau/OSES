@@ -12,6 +12,10 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 
+# Root-level standalone scripts are not part of the `fe` package
+# (setup.py is already tracked and stays tracked). Keep the root clean.
+/*.py
+
 ### Generated output files
 # 2D mesh caches are written locally by `fes mesh`; never commit them.
 data/*.h*.mat
